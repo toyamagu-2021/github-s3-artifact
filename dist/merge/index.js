@@ -58423,14 +58423,22 @@ var import_promises4 = require("node:stream/promises");
 var import_yauzl = __toESM(require_yauzl(), 1);
 var ZIP_HOST_OS_UNIX = 3;
 var ZIP_HOST_OS_MACOS = 19;
+var FILE_TYPE_MASK = 61440;
+var FILE_TYPE_REGULAR = 32768;
 var PERMISSION_BITS_MASK = 511;
+var READ_BITS_MASK = 292;
 var EXECUTE_BITS_MASK = 73;
 function extractUnixExecuteBits(entry) {
   const creatorOs = entry.versionMadeBy >> 8;
   if (creatorOs !== ZIP_HOST_OS_UNIX && creatorOs !== ZIP_HOST_OS_MACOS) {
     return 0;
   }
-  const unixMode = entry.externalFileAttributes >>> 16 & PERMISSION_BITS_MASK;
+  const fullMode = entry.externalFileAttributes >>> 16;
+  const fileType = fullMode & FILE_TYPE_MASK;
+  if (fileType !== 0 && fileType !== FILE_TYPE_REGULAR) {
+    return 0;
+  }
+  const unixMode = fullMode & PERMISSION_BITS_MASK;
   return unixMode & EXECUTE_BITS_MASK;
 }
 function resolveSafeEntryPath(destinationDir, entryFileName) {
@@ -58535,10 +58543,13 @@ async function extractZipFile(zipFilePath, destinationDir) {
               const execBits = extractUnixExecuteBits(entry);
               if (execBits !== 0) {
                 const existingStat = await fs3.stat(stagePath);
-                await fs3.chmod(
-                  stagePath,
-                  existingStat.mode & PERMISSION_BITS_MASK | execBits
-                );
+                const allowedExecBits = execBits & (existingStat.mode & READ_BITS_MASK) >> 2;
+                if (allowedExecBits !== 0) {
+                  await fs3.chmod(
+                    stagePath,
+                    existingStat.mode & PERMISSION_BITS_MASK | allowedExecBits
+                  );
+                }
               }
             }
             await fs3.rename(stagePath, targetPath);
@@ -61114,6 +61125,9 @@ var fs5 = __toESM(require("node:fs/promises"), 1);
 var import_node_stream15 = require("node:stream");
 var ARCHIVE_CHUNK_SIZE = 8 * 1024 * 1024;
 var DEFAULT_COMPRESSION_LEVEL = 6;
+function isEnoentError(err) {
+  return err instanceof Error && "code" in err && err.code === "ENOENT";
+}
 async function createZipArchiveStream(entries, compressionLevel = DEFAULT_COMPRESSION_LEVEL) {
   const archive = new ZipArchive({
     highWaterMark: ARCHIVE_CHUNK_SIZE,
@@ -61134,11 +61148,24 @@ async function createZipArchiveStream(entries, compressionLevel = DEFAULT_COMPRE
   });
   archive.pipe(output);
   for (const entry of entries) {
-    const resolvedSource = entry.isSymbolicLink ? await fs5.realpath(entry.sourcePath) : entry.sourcePath;
-    const stat6 = await fs5.stat(resolvedSource);
+    let resolvedSource;
+    let mode;
+    try {
+      resolvedSource = entry.isSymbolicLink ? await fs5.realpath(entry.sourcePath) : entry.sourcePath;
+      const stat6 = await fs5.stat(resolvedSource);
+      mode = stat6.mode & 511;
+    } catch (err) {
+      if (isEnoentError(err)) {
+        warning(`ENOENT warning during zip creation: ${err.message}`);
+        continue;
+      }
+      archive.abort();
+      output.destroy();
+      throw err;
+    }
     archive.file(resolvedSource, {
       name: entry.archivePath,
-      mode: stat6.mode & 511
+      mode
     });
   }
   void archive.finalize();

@@ -59481,6 +59481,9 @@ var fs4 = __toESM(require("node:fs/promises"), 1);
 var import_node_stream14 = require("node:stream");
 var ARCHIVE_CHUNK_SIZE = 8 * 1024 * 1024;
 var DEFAULT_COMPRESSION_LEVEL = 6;
+function isEnoentError(err) {
+  return err instanceof Error && "code" in err && err.code === "ENOENT";
+}
 async function createZipArchiveStream(entries, compressionLevel = DEFAULT_COMPRESSION_LEVEL) {
   const archive = new ZipArchive({
     highWaterMark: ARCHIVE_CHUNK_SIZE,
@@ -59501,11 +59504,24 @@ async function createZipArchiveStream(entries, compressionLevel = DEFAULT_COMPRE
   });
   archive.pipe(output);
   for (const entry of entries) {
-    const resolvedSource = entry.isSymbolicLink ? await fs4.realpath(entry.sourcePath) : entry.sourcePath;
-    const stat5 = await fs4.stat(resolvedSource);
+    let resolvedSource;
+    let mode;
+    try {
+      resolvedSource = entry.isSymbolicLink ? await fs4.realpath(entry.sourcePath) : entry.sourcePath;
+      const stat5 = await fs4.stat(resolvedSource);
+      mode = stat5.mode & 511;
+    } catch (err) {
+      if (isEnoentError(err)) {
+        warning(`ENOENT warning during zip creation: ${err.message}`);
+        continue;
+      }
+      archive.abort();
+      output.destroy();
+      throw err;
+    }
     archive.file(resolvedSource, {
       name: entry.archivePath,
-      mode: stat5.mode & 511
+      mode
     });
   }
   void archive.finalize();

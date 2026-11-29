@@ -13,7 +13,10 @@ import {createHashStream} from './hash-stream.js'
 
 const ZIP_HOST_OS_UNIX = 3
 const ZIP_HOST_OS_MACOS = 19
+const FILE_TYPE_MASK = 0o170000
+const FILE_TYPE_REGULAR = 0o100000
 const PERMISSION_BITS_MASK = 0o777
+const READ_BITS_MASK = 0o444
 const EXECUTE_BITS_MASK = 0o111
 
 export function extractUnixExecuteBits(
@@ -23,7 +26,12 @@ export function extractUnixExecuteBits(
   if (creatorOs !== ZIP_HOST_OS_UNIX && creatorOs !== ZIP_HOST_OS_MACOS) {
     return 0
   }
-  const unixMode = (entry.externalFileAttributes >>> 16) & PERMISSION_BITS_MASK
+  const fullMode = entry.externalFileAttributes >>> 16
+  const fileType = fullMode & FILE_TYPE_MASK
+  if (fileType !== 0 && fileType !== FILE_TYPE_REGULAR) {
+    return 0
+  }
+  const unixMode = fullMode & PERMISSION_BITS_MASK
   return unixMode & EXECUTE_BITS_MASK
 }
 
@@ -178,10 +186,14 @@ async function extractZipFile(
               const execBits = extractUnixExecuteBits(entry)
               if (execBits !== 0) {
                 const existingStat = await fs.stat(stagePath)
-                await fs.chmod(
-                  stagePath,
-                  (existingStat.mode & PERMISSION_BITS_MASK) | execBits
-                )
+                const allowedExecBits =
+                  execBits & ((existingStat.mode & READ_BITS_MASK) >> 2)
+                if (allowedExecBits !== 0) {
+                  await fs.chmod(
+                    stagePath,
+                    (existingStat.mode & PERMISSION_BITS_MASK) | allowedExecBits
+                  )
+                }
               }
             }
             await fs.rename(stagePath, targetPath)

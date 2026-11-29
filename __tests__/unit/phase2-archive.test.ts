@@ -455,4 +455,142 @@ describe('Phase 2: search, zip creation, extraction, Zip-Slip, and digest verifi
       await fs.rm(tmp, {recursive: true, force: true})
     }
   })
+
+  it('warns and continues archiving remaining files when an entry disappears with ENOENT', async () => {
+    const tmp = await fs.mkdtemp(path.join(os.tmpdir(), 's3-art-enoent-'))
+    const stdoutChunks: string[] = []
+    const origStdoutWrite = process.stdout.write.bind(process.stdout)
+    process.stdout.write = (chunk: Uint8Array | string): boolean => {
+      stdoutChunks.push(
+        typeof chunk === 'string' ? chunk : Buffer.from(chunk).toString('utf8')
+      )
+      return true
+    }
+    try {
+      const srcDir = path.join(tmp, 'src')
+      await fs.mkdir(srcDir, {recursive: true})
+
+      const presentFile = path.join(srcDir, 'present.txt')
+      const vanishedFile = path.join(srcDir, 'vanished.txt')
+      const targetFile = path.join(tmp, 'link-target.txt')
+      const vanishedLink = path.join(srcDir, 'vanished-link.txt')
+
+      await fs.writeFile(presentFile, 'kept')
+      await fs.writeFile(vanishedFile, 'gone')
+      await fs.writeFile(targetFile, 'target')
+      await fs.symlink(targetFile, vanishedLink)
+
+      const spec = await buildZipSpecificationAsync(
+        [vanishedFile, vanishedLink, presentFile],
+        srcDir
+      )
+      await fs.rm(vanishedFile)
+      await fs.rm(targetFile)
+
+      const zipStream = await createZipArchiveStream(spec, 6)
+      const zipBuffer = await collectStream(zipStream)
+      const outDir = path.join(tmp, 'out')
+      await extractArchiveStream(zipBuffer, outDir)
+
+      const warnings = stdoutChunks
+        .join('')
+        .split(/\r?\n/)
+        .filter(line => line.startsWith('::warning::'))
+      expect(warnings).toHaveLength(2)
+      expect(warnings[0]).toContain('ENOENT warning during zip creation:')
+      expect(warnings[1]).toContain('ENOENT warning during zip creation:')
+      expect(await fs.readFile(path.join(outDir, 'present.txt'), 'utf8')).toBe('kept')
+      await expect(fs.access(path.join(outDir, 'vanished.txt'))).rejects.toThrow()
+      await expect(fs.access(path.join(outDir, 'vanished-link.txt'))).rejects.toThrow()
+    } finally {
+      process.stdout.write = origStdoutWrite
+      await fs.rm(tmp, {recursive: true, force: true})
+    }
+  })
+
+  it('respects process umask and does not leak group/other execute bits on extraction', async () => {
+    const tmp = await fs.mkdtemp(path.join(os.tmpdir(), 's3-art-umask-'))
+    try {
+      const execZip = createRawZipBuffer('run.sh', '#!/bin/sh\necho hi\n', {
+        versionMadeBy: (3 << 8) | 20,
+        externalFileAttributes: (0o100755 << 16) >>> 0
+      })
+
+      if (process.platform === 'win32') {
+        const outDir = path.join(tmp, 'out')
+        await extractArchiveStream(execZip, outDir)
+        expect(await fs.readFile(path.join(outDir, 'run.sh'), 'utf8')).toBe(
+          '#!/bin/sh\necho hi\n'
+        )
+        return
+      }
+
+      const out077 = path.join(tmp, 'out-077')
+      const prevUmask077 = process.umask(0o077)
+      try {
+        await extractArchiveStream(execZip, out077)
+      } finally {
+        process.umask(prevUmask077)
+      }
+      expect((await fs.stat(path.join(out077, 'run.sh'))).mode & 0o777).toBe(0o700)
+
+      const out027 = path.join(tmp, 'out-027')
+      const prevUmask027 = process.umask(0o027)
+      try {
+        await extractArchiveStream(execZip, out027)
+      } finally {
+        process.umask(prevUmask027)
+      }
+      expect((await fs.stat(path.join(out027, 'run.sh'))).mode & 0o777).toBe(0o750)
+    } finally {
+      await fs.rm(tmp, {recursive: true, force: true})
+    }
+  })
+
+  it('does not apply execute bits for S_IFLNK or other non-regular file types in zip attributes', async () => {
+    const unixMadeBy = (3 << 8) | 20
+    expect(
+      extractUnixExecuteBits({
+        versionMadeBy: unixMadeBy,
+        externalFileAttributes: (0o120777 << 16) >>> 0
+      })
+    ).toBe(0)
+    expect(
+      extractUnixExecuteBits({
+        versionMadeBy: unixMadeBy,
+        externalFileAttributes: (0o040755 << 16) >>> 0
+      })
+    ).toBe(0)
+    expect(
+      extractUnixExecuteBits({
+        versionMadeBy: unixMadeBy,
+        externalFileAttributes: (0o000755 << 16) >>> 0
+      })
+    ).toBe(0o111)
+    expect(
+      extractUnixExecuteBits({
+        versionMadeBy: unixMadeBy,
+        externalFileAttributes: (0o100755 << 16) >>> 0
+      })
+    ).toBe(0o111)
+
+    const tmp = await fs.mkdtemp(path.join(os.tmpdir(), 's3-art-ifmt-'))
+    try {
+      const destDir = path.join(tmp, 'out')
+      const symlinkZip = createRawZipBuffer('symlink-entry.txt', 'target.txt', {
+        versionMadeBy: unixMadeBy,
+        externalFileAttributes: (0o120777 << 16) >>> 0
+      })
+
+      await extractArchiveStream(symlinkZip, destDir)
+      const extracted = path.join(destDir, 'symlink-entry.txt')
+      expect(await fs.readFile(extracted, 'utf8')).toBe('target.txt')
+
+      if (process.platform !== 'win32') {
+        expect((await fs.stat(extracted)).mode & 0o111).toBe(0)
+      }
+    } finally {
+      await fs.rm(tmp, {recursive: true, force: true})
+    }
+  })
 })
