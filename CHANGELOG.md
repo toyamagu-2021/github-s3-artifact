@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.1.5](https://github.com/toyamagu-2021/github-s3-artifact/compare/v0.1.4...v0.1.5) (2026-11-29)
+
+
+### Bug Fixes
+
+* shorten root action description for Marketplace (under 125 chars) ([#45](https://github.com/toyamagu-2021/github-s3-artifact/issues/45)) ([114494a](https://github.com/toyamagu-2021/github-s3-artifact/commit/114494a772fa9c44dd6401f7fe5b5d796844e3c4)), closes [#42](https://github.com/toyamagu-2021/github-s3-artifact/issues/42)
+
 ## [0.1.4](https://github.com/toyamagu-2021/github-s3-artifact/compare/v0.1.3...v0.1.4) (2026-11-28)
 
 
