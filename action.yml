@@ -104,6 +104,15 @@ inputs:
   presign-expires-seconds:
     description: 'Upload and merge: lifetime of a presigned artifact-url, from 1 to 604800 seconds. Default 3600. Env fallback: S3_ARTIFACT_PRESIGN_EXPIRES_SECONDS.'
     required: false
+  presign-access-key-id:
+    description: 'Upload and merge: optional AWS access key ID used only to sign presigned artifact-url (env fallback: S3_ARTIFACT_PRESIGN_ACCESS_KEY_ID). Do not store as a GitHub Secret.'
+    required: false
+  presign-secret-access-key:
+    description: 'Upload and merge: optional AWS secret access key used only to sign presigned artifact-url (masked automatically; env fallback: S3_ARTIFACT_PRESIGN_SECRET_ACCESS_KEY).'
+    required: false
+  presign-session-token:
+    description: 'Upload and merge: optional AWS session token used only to sign presigned artifact-url (masked automatically; env fallback: S3_ARTIFACT_PRESIGN_SESSION_TOKEN).'
+    required: false
 
 outputs:
   artifact-id:
@@ -153,6 +162,9 @@ runs:
         session-token: ${{ inputs.session-token }}
         artifact-url-format: ${{ inputs.artifact-url-format }}
         presign-expires-seconds: ${{ inputs.presign-expires-seconds }}
+        presign-access-key-id: ${{ inputs.presign-access-key-id }}
+        presign-secret-access-key: ${{ inputs.presign-secret-access-key }}
+        presign-session-token: ${{ inputs.presign-session-token }}
     - name: Download
       id: download
       if: ${{ inputs.action == 'download' }}
@@ -198,3 +210,6 @@ runs:
         session-token: ${{ inputs.session-token }}
         artifact-url-format: ${{ inputs.artifact-url-format }}
         presign-expires-seconds: ${{ inputs.presign-expires-seconds }}
+        presign-access-key-id: ${{ inputs.presign-access-key-id }}
+        presign-secret-access-key: ${{ inputs.presign-secret-access-key }}
+        presign-session-token: ${{ inputs.presign-session-token }}
