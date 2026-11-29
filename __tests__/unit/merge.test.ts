@@ -258,4 +258,46 @@ describe('merge sub-action', () => {
       /^https:\/\/signed\.example\/ci\/org\/app\/runs\/500\/blobs\/\d+\?X-Amz-Expires=180$/
     )
   })
+
+  it('preserves execute bits through upload, merge, and download', async () => {
+    const execPath = path.join(workspace, 'exec-src/bin/tool.sh')
+    const plainPath = path.join(workspace, 'exec-src/README.txt')
+    await fs.mkdir(path.dirname(execPath), {recursive: true})
+    await fs.writeFile(execPath, '#!/bin/sh\necho merged\n')
+    await fs.writeFile(plainPath, 'docs')
+    if (process.platform !== 'win32') {
+      await fs.chmod(execPath, 0o755)
+      await fs.chmod(plainPath, 0o644)
+    }
+
+    const up = await runActionBoundary({
+      cwd: workspace,
+      env: baseEnv(),
+      inputs: {name: 'pkg-exec', path: 'exec-src/**'},
+      run: () => runUploadAction({createStore: () => store, now: () => nowMs})
+    })
+    expect(up.exitCode).toBe(0)
+
+    const merged = await runActionBoundary({
+      cwd: workspace,
+      env: baseEnv(),
+      inputs: {name: 'merged-exec', pattern: 'pkg-exec'},
+      run: () => runMergeAction({createStore: () => store, now: () => nowMs})
+    })
+    expect(merged.exitCode).toBe(0)
+
+    const outDir = await downloadTo('merged-exec', 'out-exec')
+    expect(await fs.readFile(path.join(outDir, 'bin/tool.sh'), 'utf8')).toBe(
+      '#!/bin/sh\necho merged\n'
+    )
+    expect(await fs.readFile(path.join(outDir, 'README.txt'), 'utf8')).toBe('docs')
+
+    if (process.platform !== 'win32') {
+      const execStat = await fs.stat(path.join(outDir, 'bin/tool.sh'))
+      const plainStat = await fs.stat(path.join(outDir, 'README.txt'))
+      expect(execStat.mode & 0o111).toBe(0o111)
+      expect(execStat.mode & 0o7000).toBe(0)
+      expect(plainStat.mode & 0o111).toBe(0)
+    }
+  })
 })

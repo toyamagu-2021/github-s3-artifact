@@ -45527,6 +45527,26 @@ var os7 = __toESM(require("node:os"), 1);
 var path4 = __toESM(require("node:path"), 1);
 var import_promises4 = require("node:stream/promises");
 var import_yauzl = __toESM(require_yauzl(), 1);
+var ZIP_HOST_OS_UNIX = 3;
+var ZIP_HOST_OS_MACOS = 19;
+var FILE_TYPE_MASK = 61440;
+var FILE_TYPE_REGULAR = 32768;
+var PERMISSION_BITS_MASK = 511;
+var READ_BITS_MASK = 292;
+var EXECUTE_BITS_MASK = 73;
+function extractUnixExecuteBits(entry) {
+  const creatorOs = entry.versionMadeBy >> 8;
+  if (creatorOs !== ZIP_HOST_OS_UNIX && creatorOs !== ZIP_HOST_OS_MACOS) {
+    return 0;
+  }
+  const fullMode = entry.externalFileAttributes >>> 16;
+  const fileType = fullMode & FILE_TYPE_MASK;
+  if (fileType !== 0 && fileType !== FILE_TYPE_REGULAR) {
+    return 0;
+  }
+  const unixMode = fullMode & PERMISSION_BITS_MASK;
+  return unixMode & EXECUTE_BITS_MASK;
+}
 function resolveSafeEntryPath(destinationDir, entryFileName) {
   const normalizedName = entryFileName.replace(/\\/g, "/");
   if (!normalizedName || normalizedName.startsWith("/") || /^[A-Za-z]:/.test(normalizedName) || normalizedName.includes("\0")) {
@@ -45625,6 +45645,19 @@ async function extractZipFile(zipFilePath, destinationDir) {
           );
           try {
             await (0, import_promises4.pipeline)(entryStream, fsSync.createWriteStream(stagePath));
+            if (process.platform !== "win32") {
+              const execBits = extractUnixExecuteBits(entry);
+              if (execBits !== 0) {
+                const existingStat = await fs3.stat(stagePath);
+                const allowedExecBits = execBits & (existingStat.mode & READ_BITS_MASK) >> 2;
+                if (allowedExecBits !== 0) {
+                  await fs3.chmod(
+                    stagePath,
+                    existingStat.mode & PERMISSION_BITS_MASK | allowedExecBits
+                  );
+                }
+              }
+            }
             await fs3.rename(stagePath, targetPath);
           } catch (extractErr) {
             await fs3.rm(stagePath, { force: true }).catch(() => void 0);

@@ -11,6 +11,30 @@ import {ZipSlipError} from '../shared/errors.js'
 import type {Sha256Digest} from '../shared/types.js'
 import {createHashStream} from './hash-stream.js'
 
+const ZIP_HOST_OS_UNIX = 3
+const ZIP_HOST_OS_MACOS = 19
+const FILE_TYPE_MASK = 0o170000
+const FILE_TYPE_REGULAR = 0o100000
+const PERMISSION_BITS_MASK = 0o777
+const READ_BITS_MASK = 0o444
+const EXECUTE_BITS_MASK = 0o111
+
+export function extractUnixExecuteBits(
+  entry: Pick<yauzl.Entry, 'versionMadeBy' | 'externalFileAttributes'>
+): number {
+  const creatorOs = entry.versionMadeBy >> 8
+  if (creatorOs !== ZIP_HOST_OS_UNIX && creatorOs !== ZIP_HOST_OS_MACOS) {
+    return 0
+  }
+  const fullMode = entry.externalFileAttributes >>> 16
+  const fileType = fullMode & FILE_TYPE_MASK
+  if (fileType !== 0 && fileType !== FILE_TYPE_REGULAR) {
+    return 0
+  }
+  const unixMode = fullMode & PERMISSION_BITS_MASK
+  return unixMode & EXECUTE_BITS_MASK
+}
+
 export interface MaterializeOptions {
   readonly stream: NodeJS.ReadableStream
   readonly expectedDigest: Sha256Digest
@@ -158,6 +182,20 @@ async function extractZipFile(
           )
           try {
             await pipeline(entryStream, fsSync.createWriteStream(stagePath))
+            if (process.platform !== 'win32') {
+              const execBits = extractUnixExecuteBits(entry)
+              if (execBits !== 0) {
+                const existingStat = await fs.stat(stagePath)
+                const allowedExecBits =
+                  execBits & ((existingStat.mode & READ_BITS_MASK) >> 2)
+                if (allowedExecBits !== 0) {
+                  await fs.chmod(
+                    stagePath,
+                    (existingStat.mode & PERMISSION_BITS_MASK) | allowedExecBits
+                  )
+                }
+              }
+            }
             await fs.rename(stagePath, targetPath)
           } catch (extractErr) {
             await fs.rm(stagePath, {force: true}).catch(() => undefined)

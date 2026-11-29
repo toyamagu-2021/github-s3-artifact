@@ -57115,21 +57115,21 @@ async function* exploreWalkAsync(dir, path9, followSymlinks, useStat, shouldSkip
     const filename = dir + "/" + name;
     const relative2 = filename.slice(1);
     const absolute = path9 + "/" + relative2;
-    let stat4 = file;
-    if (useStat || followSymlinks) stat4 = await getStat(absolute, followSymlinks) ?? stat4;
-    if (stat4.isDirectory()) {
+    let stat5 = file;
+    if (useStat || followSymlinks) stat5 = await getStat(absolute, followSymlinks) ?? stat5;
+    if (stat5.isDirectory()) {
       if (!shouldSkip(relative2)) {
         yield {
           relative: relative2,
           absolute,
-          stat: stat4
+          stat: stat5
         };
         yield* exploreWalkAsync(filename, path9, followSymlinks, useStat, shouldSkip, false);
       }
     } else yield {
       relative: relative2,
       absolute,
-      stat: stat4
+      stat: stat5
     };
   }
 }
@@ -59567,6 +59567,9 @@ var fs4 = __toESM(require("node:fs/promises"), 1);
 var import_node_stream14 = require("node:stream");
 var ARCHIVE_CHUNK_SIZE = 8 * 1024 * 1024;
 var DEFAULT_COMPRESSION_LEVEL = 6;
+function isEnoentError(err) {
+  return err instanceof Error && "code" in err && err.code === "ENOENT";
+}
 async function createZipArchiveStream(entries, compressionLevel = DEFAULT_COMPRESSION_LEVEL) {
   const archive = new ZipArchive({
     highWaterMark: ARCHIVE_CHUNK_SIZE,
@@ -59587,8 +59590,25 @@ async function createZipArchiveStream(entries, compressionLevel = DEFAULT_COMPRE
   });
   archive.pipe(output);
   for (const entry of entries) {
-    const resolvedSource = entry.isSymbolicLink ? await fs4.realpath(entry.sourcePath) : entry.sourcePath;
-    archive.file(resolvedSource, { name: entry.archivePath });
+    let resolvedSource;
+    let mode;
+    try {
+      resolvedSource = entry.isSymbolicLink ? await fs4.realpath(entry.sourcePath) : entry.sourcePath;
+      const stat5 = await fs4.stat(resolvedSource);
+      mode = stat5.mode & 511;
+    } catch (err) {
+      if (isEnoentError(err)) {
+        warning(`ENOENT warning during zip creation: ${err.message}`);
+        continue;
+      }
+      archive.abort();
+      output.destroy();
+      throw err;
+    }
+    archive.file(resolvedSource, {
+      name: entry.archivePath,
+      mode
+    });
   }
   void archive.finalize();
   return output;

@@ -7,6 +7,10 @@ import type {ZipFileEntrySpec} from './search.js'
 const ARCHIVE_CHUNK_SIZE = 8 * 1024 * 1024
 export const DEFAULT_COMPRESSION_LEVEL = 6
 
+function isEnoentError(err: unknown): err is NodeJS.ErrnoException {
+  return err instanceof Error && 'code' in err && err.code === 'ENOENT'
+}
+
 export async function createZipArchiveStream(
   entries: readonly ZipFileEntrySpec[],
   compressionLevel: number = DEFAULT_COMPRESSION_LEVEL
@@ -35,10 +39,27 @@ export async function createZipArchiveStream(
   archive.pipe(output)
 
   for (const entry of entries) {
-    const resolvedSource = entry.isSymbolicLink
-      ? await fs.realpath(entry.sourcePath)
-      : entry.sourcePath
-    archive.file(resolvedSource, {name: entry.archivePath})
+    let resolvedSource: string
+    let mode: number
+    try {
+      resolvedSource = entry.isSymbolicLink
+        ? await fs.realpath(entry.sourcePath)
+        : entry.sourcePath
+      const stat = await fs.stat(resolvedSource)
+      mode = stat.mode & 0o777
+    } catch (err: unknown) {
+      if (isEnoentError(err)) {
+        core.warning(`ENOENT warning during zip creation: ${err.message}`)
+        continue
+      }
+      archive.abort()
+      output.destroy()
+      throw err
+    }
+    archive.file(resolvedSource, {
+      name: entry.archivePath,
+      mode
+    })
   }
 
   void archive.finalize()
