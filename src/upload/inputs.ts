@@ -1,6 +1,7 @@
 import * as core from '@actions/core'
 import {ArtifactValidationError} from '../shared/errors.js'
 import {maskS3Secrets, parseS3BackendConfig} from '../shared/s3-config.js'
+import {type SummaryMode, parseSummaryMode} from '../shared/summary.js'
 import {
   type RunScope,
   type S3BackendConfig,
@@ -20,7 +21,7 @@ export interface UploadActionInputs {
   readonly archive: boolean
   readonly artifactUrlFormat: 's3' | 'presigned'
   readonly presignExpiresSeconds: number
-  readonly includeInSummary: boolean
+  readonly summary: SummaryMode
   readonly s3: S3BackendConfig
   readonly scope: RunScope
 }
@@ -36,29 +37,6 @@ function getBooleanWithDefault(name: string, defaultValue: boolean): boolean {
     return defaultValue
   }
   return core.getBooleanInput(name, {required: false})
-}
-
-function parseBooleanWithDefault(
-  raw: string | undefined,
-  name: string,
-  defaultValue: boolean
-): boolean {
-  if (raw === undefined) {
-    return defaultValue
-  }
-  const normalized = raw.trim().toLowerCase()
-  if (normalized === '') {
-    return defaultValue
-  }
-  if (normalized === 'true') {
-    return true
-  }
-  if (normalized === 'false') {
-    return false
-  }
-  throw new ArtifactValidationError(
-    `Invalid boolean value for '${name}': '${raw}'. Expected 'true' or 'false'.`
-  )
 }
 
 function parseIntegerInput(
@@ -192,13 +170,8 @@ export function parseUploadInputs(
     presignExpiresSeconds = parsedExpires
   }
 
-  const envIncludeInSummary =
-    env.S3_ARTIFACT_INCLUDE_IN_SUMMARY?.trim() || undefined
-  const includeInSummary = parseBooleanWithDefault(
-    getOptionalInput('include-in-summary') ?? envIncludeInSummary,
-    'include-in-summary',
-    true
-  )
+  const envSummary = env.S3_ARTIFACT_SUMMARY?.trim() || undefined
+  const summary = parseSummaryMode(getOptionalInput('summary') ?? envSummary)
 
   const s3 = parseS3BackendConfig(
     {
@@ -235,7 +208,7 @@ export function parseUploadInputs(
     archive,
     artifactUrlFormat: formatRaw,
     presignExpiresSeconds,
-    includeInSummary,
+    summary,
     s3,
     scope
   }

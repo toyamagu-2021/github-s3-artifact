@@ -34,6 +34,7 @@ export interface UploadedArtifact {
   readonly name: string
   readonly size: number
   readonly digestHex: string
+  readonly s3Uri: string
   readonly artifactUrl: string
   readonly artifactUrlFormat: 's3' | 'presigned'
   readonly presignExpiresSeconds: number
@@ -159,7 +160,8 @@ export async function runUpload(
     await deps.store.deleteBlobBestEffort(existing.manifest.blobKey)
   }
 
-  let artifactUrl = blobResult.artifactUrl
+  const s3Uri = blobResult.artifactUrl
+  let artifactUrl = s3Uri
   if (inputs.artifactUrlFormat === 'presigned') {
     artifactUrl = await deps.store.presignGetObject(
       blobResult.blobKey,
@@ -179,13 +181,18 @@ export async function runUpload(
     name: artifactName,
     size: blobResult.size,
     digestHex: hexDigest,
+    s3Uri,
     artifactUrl,
     artifactUrlFormat: inputs.artifactUrlFormat,
     presignExpiresSeconds: inputs.presignExpiresSeconds
   }
 
-  if (inputs.includeInSummary) {
-    await writeArtifactSummary(toArtifactSummaryEntry(uploaded), deps.env)
+  if (inputs.summary !== 'off') {
+    await writeArtifactSummary(
+      toArtifactSummaryEntry(uploaded),
+      inputs.summary,
+      deps.env
+    )
   }
 
   return uploaded

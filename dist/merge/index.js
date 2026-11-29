@@ -55717,6 +55717,235 @@ var S3ArtifactStore = class {
   }
 };
 
+// src/shared/summary.ts
+var fs3 = __toESM(require("node:fs/promises"), 1);
+var SUMMARY_MODES = ["auto", "metadata", "with-links", "off"];
+var SIZE_UNITS = ["B", "KiB", "MiB", "GiB", "TiB"];
+function isRecord(value) {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+function parseSummaryMode(raw) {
+  if (raw === void 0) {
+    return "auto";
+  }
+  const normalized = raw.trim().toLowerCase();
+  if (normalized === "") {
+    return "auto";
+  }
+  switch (normalized) {
+    case "auto":
+    case "metadata":
+    case "with-links":
+    case "off":
+      return normalized;
+    default:
+      throw new ArtifactValidationError(
+        `Invalid 'summary': '${raw}'. Expected one of: ${SUMMARY_MODES.join(", ")}.`
+      );
+  }
+}
+function parseRepositoryVisibilityFromEventPayload(payload) {
+  if (!isRecord(payload)) {
+    return "unknown";
+  }
+  const repo = payload.repository;
+  if (!isRecord(repo)) {
+    return "unknown";
+  }
+  if (typeof repo.visibility === "string") {
+    const normalized = repo.visibility.trim().toLowerCase();
+    if (normalized === "private" || normalized === "internal") {
+      return "private";
+    }
+    if (normalized === "public") {
+      return "public";
+    }
+    return "unknown";
+  }
+  if (repo.private === true) {
+    return "private";
+  }
+  if (repo.private === false) {
+    return "public";
+  }
+  return "unknown";
+}
+async function detectRepositoryVisibility(env2 = process.env) {
+  const eventPath = env2.GITHUB_EVENT_PATH?.trim();
+  if (!eventPath) {
+    return "unknown";
+  }
+  try {
+    const raw = await fs3.readFile(eventPath, "utf8");
+    const parsed = JSON.parse(raw);
+    return parseRepositoryVisibilityFromEventPayload(parsed);
+  } catch {
+    return "unknown";
+  }
+}
+function escapeHtml(value) {
+  return value.replace(/[\r\n]+/g, " ").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;").replace(/'/g, "&#39;");
+}
+function formatByteSize(bytes) {
+  if (!Number.isFinite(bytes) || bytes < 0) {
+    return "0 B";
+  }
+  if (bytes < 1024) {
+    return `${bytes} B`;
+  }
+  let scaled = bytes;
+  let unitIndex = 0;
+  while (scaled >= 1024 && unitIndex < SIZE_UNITS.length - 1) {
+    scaled /= 1024;
+    unitIndex += 1;
+  }
+  while (unitIndex < SIZE_UNITS.length - 1 && Number(scaled.toFixed(2)) >= 1024) {
+    scaled /= 1024;
+    unitIndex += 1;
+  }
+  const unit = SIZE_UNITS[unitIndex] ?? "B";
+  return `${scaled.toFixed(2)} ${unit} (${bytes.toLocaleString("en-US")} B)`;
+}
+function formatDuration(totalSeconds) {
+  const clamped = Math.max(0, Math.floor(totalSeconds));
+  if (clamped === 0) {
+    return "0s";
+  }
+  const units = [
+    ["d", 86400],
+    ["h", 3600],
+    ["m", 60],
+    ["s", 1]
+  ];
+  let remaining = clamped;
+  const parts = [];
+  for (const [label, unitSeconds] of units) {
+    if (remaining >= unitSeconds) {
+      const count = Math.floor(remaining / unitSeconds);
+      remaining -= count * unitSeconds;
+      parts.push(`${count}${label}`);
+    }
+  }
+  return parts.join(" ");
+}
+function isSafeHttpUrl(rawUrl) {
+  try {
+    const parsed = new URL(rawUrl);
+    return parsed.protocol === "http:" || parsed.protocol === "https:";
+  } catch {
+    return false;
+  }
+}
+function formatS3UriCell(s3Uri) {
+  return `<code>${escapeHtml(s3Uri)}</code>`;
+}
+function formatPresignedUrlCell(presignedUrl, expiresInSeconds) {
+  const expiry = escapeHtml(formatDuration(expiresInSeconds));
+  if (isSafeHttpUrl(presignedUrl)) {
+    return `<a href="${escapeHtml(presignedUrl)}">Download</a> (expires in ${expiry})`;
+  }
+  return `<code>${escapeHtml(presignedUrl)}</code> (expires in ${expiry})`;
+}
+async function resolveRenderedUrl(artifactUrl, mode, env2) {
+  switch (artifactUrl.format) {
+    case "s3":
+      return { urlCellHtml: formatS3UriCell(artifactUrl.s3Uri) };
+    case "presigned": {
+      switch (mode) {
+        case "metadata":
+          return { urlCellHtml: formatS3UriCell(artifactUrl.s3Uri) };
+        case "with-links":
+          return {
+            urlCellHtml: formatPresignedUrlCell(
+              artifactUrl.presignedUrl,
+              artifactUrl.expiresInSeconds
+            )
+          };
+        case "auto": {
+          const visibility = await detectRepositoryVisibility(env2);
+          if (visibility === "private") {
+            return {
+              urlCellHtml: formatPresignedUrlCell(
+                artifactUrl.presignedUrl,
+                artifactUrl.expiresInSeconds
+              )
+            };
+          }
+          const reason = visibility === "public" ? "repository is public" : "repository visibility is unknown";
+          return {
+            urlCellHtml: formatS3UriCell(artifactUrl.s3Uri),
+            noteHtml: `<p><em>Presigned download link omitted because ${escapeHtml(reason)}. Set <code>summary: with-links</code> to include it.</em></p>`,
+            infoMessage: `Presigned download link omitted from Job Summary because ${reason}. Set 'summary: with-links' to include presigned links in the Job Summary.`
+          };
+        }
+        default: {
+          const _exhaustive = mode;
+          return _exhaustive;
+        }
+      }
+    }
+    default: {
+      const _exhaustive = artifactUrl;
+      return _exhaustive;
+    }
+  }
+}
+function toArtifactSummaryEntry(opts) {
+  return {
+    name: opts.name,
+    size: opts.size,
+    digestHex: opts.digestHex,
+    artifactUrl: opts.artifactUrlFormat === "presigned" ? {
+      format: "presigned",
+      s3Uri: opts.s3Uri,
+      presignedUrl: opts.artifactUrl,
+      expiresInSeconds: opts.presignExpiresSeconds
+    } : {
+      format: "s3",
+      s3Uri: opts.s3Uri
+    }
+  };
+}
+async function writeArtifactSummary(entry, mode = "auto", env2 = process.env) {
+  if (mode === "off") {
+    return;
+  }
+  const summaryPath = env2.GITHUB_STEP_SUMMARY?.trim();
+  if (!summaryPath) {
+    return;
+  }
+  summary.emptyBuffer();
+  try {
+    const rendered = await resolveRenderedUrl(entry.artifactUrl, mode, env2);
+    summary.addHeading("S3 Artifact", 3).addTable([
+      [
+        { data: "Artifact", header: true },
+        { data: "Size", header: true },
+        { data: "SHA-256 Digest", header: true },
+        { data: "URL", header: true }
+      ],
+      [
+        escapeHtml(entry.name),
+        escapeHtml(formatByteSize(entry.size)),
+        `<code>${escapeHtml(entry.digestHex)}</code>`,
+        rendered.urlCellHtml
+      ]
+    ]);
+    if (rendered.noteHtml) {
+      summary.addRaw(rendered.noteHtml, true);
+    }
+    await fs3.appendFile(summaryPath, summary.stringify(), "utf8");
+    if (rendered.infoMessage) {
+      info(rendered.infoMessage);
+    }
+  } catch (error3) {
+    const message = error3 instanceof Error ? error3.message : String(error3);
+    warning(`Failed to write artifact job summary: ${message}`);
+  } finally {
+    summary.emptyBuffer();
+  }
+}
+
 // src/merge/inputs.ts
 function getOptionalInput(name) {
   const value = getInput(name, { required: false });
@@ -55728,24 +55957,6 @@ function getBooleanWithDefault(name, defaultValue) {
     return defaultValue;
   }
   return getBooleanInput(name, { required: false });
-}
-function parseBooleanWithDefault(raw, name, defaultValue) {
-  if (raw === void 0) {
-    return defaultValue;
-  }
-  const normalized = raw.trim().toLowerCase();
-  if (normalized === "") {
-    return defaultValue;
-  }
-  if (normalized === "true") {
-    return true;
-  }
-  if (normalized === "false") {
-    return false;
-  }
-  throw new ArtifactValidationError(
-    `Invalid boolean value for '${name}': '${raw}'. Expected 'true' or 'false'.`
-  );
 }
 function parseIntegerInput(raw, name, min, max) {
   if (raw === void 0) {
@@ -55839,12 +56050,8 @@ function parseMergeInputs(env2 = process.env) {
     }
     presignExpiresSeconds = parsedExpires;
   }
-  const envIncludeInSummary = env2.S3_ARTIFACT_INCLUDE_IN_SUMMARY?.trim() || void 0;
-  const includeInSummary = parseBooleanWithDefault(
-    getOptionalInput("include-in-summary") ?? envIncludeInSummary,
-    "include-in-summary",
-    true
-  );
+  const envSummary = env2.S3_ARTIFACT_SUMMARY?.trim() || void 0;
+  const summary2 = parseSummaryMode(getOptionalInput("summary") ?? envSummary);
   const s3 = parseS3BackendConfig(
     {
       bucket: getOptionalInput("bucket"),
@@ -55878,7 +56085,7 @@ function parseMergeInputs(env2 = process.env) {
     includeHiddenFiles,
     artifactUrlFormat: formatRaw,
     presignExpiresSeconds,
-    includeInSummary,
+    summary: summary2,
     s3,
     scope
   };
@@ -58528,7 +58735,7 @@ var path11 = __toESM(require("node:path"), 1);
 // src/core/extract-zip.ts
 var import_node_crypto9 = require("node:crypto");
 var fsSync = __toESM(require("node:fs"), 1);
-var fs3 = __toESM(require("node:fs/promises"), 1);
+var fs4 = __toESM(require("node:fs/promises"), 1);
 var os6 = __toESM(require("node:os"), 1);
 var path3 = __toESM(require("node:path"), 1);
 var import_promises4 = require("node:stream/promises");
@@ -58583,7 +58790,7 @@ async function spoolStreamToFileWithDigest(stream, targetFilePath) {
 }
 async function extractZipFile(zipFilePath, destinationDir) {
   const resolvedDest = path3.resolve(destinationDir);
-  await fs3.mkdir(resolvedDest, { recursive: true });
+  await fs4.mkdir(resolvedDest, { recursive: true });
   const zipFile = await new Promise((resolve5, reject) => {
     import_yauzl.default.open(
       zipFilePath,
@@ -58627,11 +58834,11 @@ async function extractZipFile(zipFilePath, destinationDir) {
         void (async () => {
           const targetPath = resolveSafeEntryPath(resolvedDest, entry.fileName);
           if (entry.fileName.endsWith("/")) {
-            await fs3.mkdir(targetPath, { recursive: true });
+            await fs4.mkdir(targetPath, { recursive: true });
             zipFile.readEntry();
             return;
           }
-          await fs3.mkdir(path3.dirname(targetPath), { recursive: true });
+          await fs4.mkdir(path3.dirname(targetPath), { recursive: true });
           const entryStream = await new Promise(
             (resStream, rejStream) => {
               zipFile.openReadStream(entry, (openErr, readStream) => {
@@ -58654,19 +58861,19 @@ async function extractZipFile(zipFilePath, destinationDir) {
             if (process.platform !== "win32") {
               const execBits = extractUnixExecuteBits(entry);
               if (execBits !== 0) {
-                const existingStat = await fs3.stat(stagePath);
+                const existingStat = await fs4.stat(stagePath);
                 const allowedExecBits = execBits & (existingStat.mode & READ_BITS_MASK) >> 2;
                 if (allowedExecBits !== 0) {
-                  await fs3.chmod(
+                  await fs4.chmod(
                     stagePath,
                     existingStat.mode & PERMISSION_BITS_MASK | allowedExecBits
                   );
                 }
               }
             }
-            await fs3.rename(stagePath, targetPath);
+            await fs4.rename(stagePath, targetPath);
           } catch (extractErr) {
-            await fs3.rm(stagePath, { force: true }).catch(() => void 0);
+            await fs4.rm(stagePath, { force: true }).catch(() => void 0);
             throw extractErr;
           }
           zipFile.readEntry();
@@ -58680,7 +58887,7 @@ async function extractZipFile(zipFilePath, destinationDir) {
 }
 async function verifyDigestAndMaterialize(opts) {
   const resolvedDest = path3.resolve(opts.destinationDir);
-  await fs3.mkdir(resolvedDest, { recursive: true });
+  await fs4.mkdir(resolvedDest, { recursive: true });
   if (!opts.archived || opts.skipDecompress) {
     const safeFileName = path3.basename(opts.rawFileName);
     const targetPath = resolveSafeEntryPath(resolvedDest, safeFileName);
@@ -58692,13 +58899,13 @@ async function verifyDigestAndMaterialize(opts) {
       );
       const digestMismatch = actualDigest !== opts.expectedDigest;
       if (digestMismatch && opts.abortOnDigestMismatch) {
-        await fs3.rm(stagePath, { force: true });
+        await fs4.rm(stagePath, { force: true });
         return { actualDigest, digestMismatch };
       }
-      await fs3.rename(stagePath, targetPath);
+      await fs4.rename(stagePath, targetPath);
       return { actualDigest, digestMismatch };
     } catch (error3) {
-      await fs3.rm(stagePath, { force: true }).catch(() => void 0);
+      await fs4.rm(stagePath, { force: true }).catch(() => void 0);
       throw error3;
     }
   }
@@ -58718,125 +58925,7 @@ async function verifyDigestAndMaterialize(opts) {
     await extractZipFile(tempZipPath, resolvedDest);
     return { actualDigest, digestMismatch };
   } finally {
-    await fs3.rm(tempZipPath, { force: true }).catch(() => void 0);
-  }
-}
-
-// src/shared/summary.ts
-var fs4 = __toESM(require("node:fs/promises"), 1);
-var SIZE_UNITS = ["B", "KiB", "MiB", "GiB", "TiB"];
-function escapeHtml(value) {
-  return value.replace(/[\r\n]+/g, " ").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;").replace(/'/g, "&#39;");
-}
-function formatByteSize(bytes) {
-  if (!Number.isFinite(bytes) || bytes < 0) {
-    return "0 B";
-  }
-  if (bytes < 1024) {
-    return `${bytes} B`;
-  }
-  let scaled = bytes;
-  let unitIndex = 0;
-  while (scaled >= 1024 && unitIndex < SIZE_UNITS.length - 1) {
-    scaled /= 1024;
-    unitIndex += 1;
-  }
-  while (unitIndex < SIZE_UNITS.length - 1 && Number(scaled.toFixed(2)) >= 1024) {
-    scaled /= 1024;
-    unitIndex += 1;
-  }
-  const unit = SIZE_UNITS[unitIndex] ?? "B";
-  return `${scaled.toFixed(2)} ${unit} (${bytes.toLocaleString("en-US")} B)`;
-}
-function formatDuration(totalSeconds) {
-  const clamped = Math.max(0, Math.floor(totalSeconds));
-  if (clamped === 0) {
-    return "0s";
-  }
-  const units = [
-    ["d", 86400],
-    ["h", 3600],
-    ["m", 60],
-    ["s", 1]
-  ];
-  let remaining = clamped;
-  const parts = [];
-  for (const [label, unitSeconds] of units) {
-    if (remaining >= unitSeconds) {
-      const count = Math.floor(remaining / unitSeconds);
-      remaining -= count * unitSeconds;
-      parts.push(`${count}${label}`);
-    }
-  }
-  return parts.join(" ");
-}
-function isSafeHttpUrl(rawUrl) {
-  try {
-    const parsed = new URL(rawUrl);
-    return parsed.protocol === "http:" || parsed.protocol === "https:";
-  } catch {
-    return false;
-  }
-}
-function formatUrlCell(artifactUrl) {
-  switch (artifactUrl.format) {
-    case "s3":
-      return `<code>${escapeHtml(artifactUrl.url)}</code>`;
-    case "presigned": {
-      const expiry = escapeHtml(formatDuration(artifactUrl.expiresInSeconds));
-      if (isSafeHttpUrl(artifactUrl.url)) {
-        return `<a href="${escapeHtml(artifactUrl.url)}">Download</a> (expires in ${expiry})`;
-      }
-      return `<code>${escapeHtml(artifactUrl.url)}</code> (expires in ${expiry})`;
-    }
-    default: {
-      const _exhaustive = artifactUrl;
-      return _exhaustive;
-    }
-  }
-}
-function toArtifactSummaryEntry(opts) {
-  return {
-    name: opts.name,
-    size: opts.size,
-    digestHex: opts.digestHex,
-    artifactUrl: opts.artifactUrlFormat === "presigned" ? {
-      format: "presigned",
-      url: opts.artifactUrl,
-      expiresInSeconds: opts.presignExpiresSeconds
-    } : {
-      format: "s3",
-      url: opts.artifactUrl
-    }
-  };
-}
-async function writeArtifactSummary(entry, env2 = process.env) {
-  const summaryPath = env2.GITHUB_STEP_SUMMARY?.trim();
-  if (!summaryPath) {
-    return;
-  }
-  summary.emptyBuffer();
-  try {
-    summary.addHeading("S3 Artifact", 3).addTable([
-      [
-        { data: "Artifact", header: true },
-        { data: "Size", header: true },
-        { data: "SHA-256 Digest", header: true },
-        { data: "URL", header: true }
-      ],
-      [
-        escapeHtml(entry.name),
-        escapeHtml(formatByteSize(entry.size)),
-        `<code>${escapeHtml(entry.digestHex)}</code>`,
-        formatUrlCell(entry.artifactUrl)
-      ]
-    ]);
-    await fs4.appendFile(summaryPath, summary.stringify(), "utf8");
-  } catch (error3) {
-    const message = error3 instanceof Error ? error3.message : String(error3);
-    warning(`Failed to write artifact job summary: ${message}`);
-  } finally {
-    summary.emptyBuffer();
+    await fs4.rm(tempZipPath, { force: true }).catch(() => void 0);
   }
 }
 
@@ -62381,7 +62470,8 @@ async function runUpload(inputs, deps) {
   if (existing && existing.manifest.blobKey !== blobResult.blobKey) {
     await deps.store.deleteBlobBestEffort(existing.manifest.blobKey);
   }
-  let artifactUrl = blobResult.artifactUrl;
+  const s3Uri = blobResult.artifactUrl;
+  let artifactUrl = s3Uri;
   if (inputs.artifactUrlFormat === "presigned") {
     artifactUrl = await deps.store.presignGetObject(
       blobResult.blobKey,
@@ -62399,12 +62489,17 @@ async function runUpload(inputs, deps) {
     name: artifactName,
     size: blobResult.size,
     digestHex: hexDigest,
+    s3Uri,
     artifactUrl,
     artifactUrlFormat: inputs.artifactUrlFormat,
     presignExpiresSeconds: inputs.presignExpiresSeconds
   };
-  if (inputs.includeInSummary) {
-    await writeArtifactSummary(toArtifactSummaryEntry(uploaded), deps.env);
+  if (inputs.summary !== "off") {
+    await writeArtifactSummary(
+      toArtifactSummaryEntry(uploaded),
+      inputs.summary,
+      deps.env
+    );
   }
   return uploaded;
 }
@@ -62453,7 +62548,7 @@ async function runMerge(inputs, deps) {
         archive: true,
         artifactUrlFormat: inputs.artifactUrlFormat,
         presignExpiresSeconds: inputs.presignExpiresSeconds,
-        includeInSummary: false,
+        summary: "off",
         s3: inputs.s3,
         scope: inputs.scope
       },
@@ -62473,9 +62568,10 @@ async function runMerge(inputs, deps) {
       }
       info(`The ${deleted} artifact(s) have been deleted`);
     }
-    if (inputs.includeInSummary && uploaded) {
+    if (inputs.summary !== "off" && uploaded) {
       await writeArtifactSummary(
         toArtifactSummaryEntry(uploaded),
+        inputs.summary,
         deps.env
       );
     }
