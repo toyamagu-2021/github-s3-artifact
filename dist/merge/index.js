@@ -61355,13 +61355,47 @@ var fs6 = __toESM(require("node:fs/promises"), 1);
 var import_node_stream15 = require("node:stream");
 var ARCHIVE_CHUNK_SIZE = 8 * 1024 * 1024;
 var DEFAULT_COMPRESSION_LEVEL = 6;
+var ZIP64_SIZE_THRESHOLD = 4294967295;
+var ZIP64_ENTRY_COUNT_THRESHOLD = 65535;
 function isEnoentError(err) {
   return err instanceof Error && "code" in err && err.code === "ENOENT";
 }
-async function createZipArchiveStream(entries, compressionLevel = DEFAULT_COMPRESSION_LEVEL) {
+function shouldForceZip64(totalUncompressedSize, entryCount) {
+  return totalUncompressedSize >= ZIP64_SIZE_THRESHOLD || entryCount >= ZIP64_ENTRY_COUNT_THRESHOLD;
+}
+async function prepareZipEntries(entries) {
+  const prepared = [];
+  for (const entry of entries) {
+    try {
+      const resolvedSource = entry.isSymbolicLink ? await fs6.realpath(entry.sourcePath) : entry.sourcePath;
+      const stat6 = await fs6.stat(resolvedSource);
+      prepared.push({
+        sourcePath: resolvedSource,
+        archivePath: entry.archivePath,
+        mode: stat6.mode & 511,
+        size: stat6.size
+      });
+    } catch (err) {
+      if (isEnoentError(err)) {
+        warning(`ENOENT warning during zip creation: ${err.message}`);
+        continue;
+      }
+      throw err;
+    }
+  }
+  return prepared;
+}
+async function createZipArchiveStream(entries, compressionLevel = DEFAULT_COMPRESSION_LEVEL, options2) {
+  const prepared = await prepareZipEntries(entries);
+  const totalUncompressedSize = prepared.reduce(
+    (sum, entry) => sum + entry.size,
+    0
+  );
+  const forceZip64 = options2?.forceZip64 === true || shouldForceZip64(totalUncompressedSize, prepared.length);
   const archive = new ZipArchive({
     highWaterMark: ARCHIVE_CHUNK_SIZE,
-    zlib: { level: compressionLevel }
+    zlib: { level: compressionLevel },
+    forceZip64
   });
   const output = new import_node_stream15.PassThrough({
     highWaterMark: ARCHIVE_CHUNK_SIZE
@@ -61371,31 +61405,17 @@ async function createZipArchiveStream(entries, compressionLevel = DEFAULT_COMPRE
       warning(`ENOENT warning during zip creation: ${err.message}`);
       return;
     }
-    warning(`Warning during zip creation (${err.code}): ${err.message}`);
+    archive.abort();
+    output.destroy(err);
   });
   archive.on("error", (err) => {
     output.destroy(err);
   });
   archive.pipe(output);
-  for (const entry of entries) {
-    let resolvedSource;
-    let mode;
-    try {
-      resolvedSource = entry.isSymbolicLink ? await fs6.realpath(entry.sourcePath) : entry.sourcePath;
-      const stat6 = await fs6.stat(resolvedSource);
-      mode = stat6.mode & 511;
-    } catch (err) {
-      if (isEnoentError(err)) {
-        warning(`ENOENT warning during zip creation: ${err.message}`);
-        continue;
-      }
-      archive.abort();
-      output.destroy();
-      throw err;
-    }
-    archive.file(resolvedSource, {
+  for (const entry of prepared) {
+    archive.file(entry.sourcePath, {
       name: entry.archivePath,
-      mode
+      mode: entry.mode
     });
   }
   void archive.finalize();
