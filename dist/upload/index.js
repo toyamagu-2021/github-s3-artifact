@@ -60532,6 +60532,10 @@ function formatByteSize(bytes) {
     scaled /= 1024;
     unitIndex += 1;
   }
+  while (unitIndex < SIZE_UNITS.length - 1 && Number(scaled.toFixed(2)) >= 1024) {
+    scaled /= 1024;
+    unitIndex += 1;
+  }
   const unit = SIZE_UNITS[unitIndex] ?? "B";
   return `${scaled.toFixed(2)} ${unit} (${bytes.toLocaleString("en-US")} B)`;
 }
@@ -60582,11 +60586,20 @@ function formatUrlCell(artifactUrl) {
     }
   }
 }
-function resetStaleSummaryFilePathCache(targetPath) {
-  const summaryObj = summary;
-  if ("_filePath" in summaryObj && Reflect.get(summaryObj, "_filePath") !== targetPath) {
-    Reflect.set(summaryObj, "_filePath", void 0);
-  }
+function toArtifactSummaryEntry(opts) {
+  return {
+    name: opts.name,
+    size: opts.size,
+    digestHex: opts.digestHex,
+    artifactUrl: opts.artifactUrlFormat === "presigned" ? {
+      format: "presigned",
+      url: opts.artifactUrl,
+      expiresInSeconds: opts.presignExpiresSeconds
+    } : {
+      format: "s3",
+      url: opts.artifactUrl
+    }
+  };
 }
 async function writeArtifactSummary(entry, env2 = process.env) {
   const summaryPath = env2.GITHUB_STEP_SUMMARY?.trim();
@@ -60609,12 +60622,10 @@ async function writeArtifactSummary(entry, env2 = process.env) {
         formatUrlCell(entry.artifactUrl)
       ]
     ]);
-    if (process.env.GITHUB_STEP_SUMMARY === summaryPath) {
-      resetStaleSummaryFilePathCache(summaryPath);
-      await summary.write();
-    } else {
-      await fs7.appendFile(summaryPath, summary.stringify(), "utf8");
-    }
+    await fs7.appendFile(summaryPath, summary.stringify(), "utf8");
+  } catch (error3) {
+    const message = error3 instanceof Error ? error3.message : String(error3);
+    warning(`Failed to write artifact job summary: ${message}`);
   } finally {
     summary.emptyBuffer();
   }
@@ -60720,24 +60731,18 @@ async function runUpload(inputs, deps) {
   setOutput("artifact-id", artifactId);
   setOutput("artifact-digest", hexDigest);
   setOutput("artifact-url", artifactUrl);
+  const uploaded = {
+    name: artifactName,
+    size: blobResult.size,
+    digestHex: hexDigest,
+    artifactUrl,
+    artifactUrlFormat: inputs.artifactUrlFormat,
+    presignExpiresSeconds: inputs.presignExpiresSeconds
+  };
   if (inputs.includeInSummary) {
-    await writeArtifactSummary(
-      {
-        name: artifactName,
-        size: blobResult.size,
-        digestHex: hexDigest,
-        artifactUrl: inputs.artifactUrlFormat === "presigned" ? {
-          format: "presigned",
-          url: artifactUrl,
-          expiresInSeconds: inputs.presignExpiresSeconds
-        } : {
-          format: "s3",
-          url: artifactUrl
-        }
-      },
-      deps.env
-    );
+    await writeArtifactSummary(toArtifactSummaryEntry(uploaded), deps.env);
   }
+  return uploaded;
 }
 
 // src/upload/action.ts

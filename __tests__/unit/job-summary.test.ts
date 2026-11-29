@@ -11,7 +11,7 @@ import {
   formatDuration,
   writeArtifactSummary
 } from '../../src/shared/summary.js'
-import {parseBucketName} from '../../src/shared/types.js'
+import {parseArtifactName, parseBucketName, parseRunScope} from '../../src/shared/types.js'
 import {InMemoryArtifactStore} from '../../src/storage/memory-store.js'
 import {runUploadAction} from '../../src/upload/action.js'
 
@@ -374,6 +374,8 @@ describe('job summary output', () => {
     expect(formatByteSize(0)).toBe('0 B')
     expect(formatByteSize(512)).toBe('512 B')
     expect(formatByteSize(1024)).toBe('1.00 KiB (1,024 B)')
+    expect(formatByteSize(1024 * 1024 - 1)).toBe('1.00 MiB (1,048,575 B)')
+    expect(formatByteSize(1048575)).toBe('1.00 MiB (1,048,575 B)')
     expect(formatByteSize(1024 * 1024)).toBe('1.00 MiB (1,048,576 B)')
 
     expect(formatDuration(0)).toBe('0s')
@@ -383,5 +385,146 @@ describe('job summary output', () => {
     expect(formatDuration(3600)).toBe('1h')
     expect(formatDuration(86400)).toBe('1d')
     expect(formatDuration(604800)).toBe('7d')
+  })
+
+  it('warns and succeeds when GITHUB_STEP_SUMMARY is unwritable, a directory, or missing, without blocking delete-merged', async () => {
+    await fs.writeFile(path.join(workspace, 'hello.txt'), 'hello world')
+
+    const missingParent = path.join(workspace, 'missing-dir', 'step-summary.md')
+    const missingRes = await runActionBoundary({
+      cwd: workspace,
+      env: baseEnv({GITHUB_STEP_SUMMARY: missingParent}),
+      inputs: {name: 'missing-parent', path: 'hello.txt'},
+      run: () => runUploadAction({createStore: () => store})
+    })
+    expect(missingRes.exitCode).toBe(0)
+    expect(missingRes.outputs['artifact-id']).toBeTruthy()
+    expect(missingRes.warnings.some(w => w.includes('Failed to write artifact job summary'))).toBe(
+      true
+    )
+
+    const summaryDir = path.join(workspace, 'summary-as-dir')
+    await fs.mkdir(summaryDir)
+    const dirRes = await runActionBoundary({
+      cwd: workspace,
+      env: baseEnv({GITHUB_STEP_SUMMARY: summaryDir}),
+      inputs: {name: 'summary-dir', path: 'hello.txt'},
+      run: () => runUploadAction({createStore: () => store})
+    })
+    expect(dirRes.exitCode).toBe(0)
+    expect(dirRes.warnings.some(w => w.includes('Failed to write artifact job summary'))).toBe(
+      true
+    )
+
+    const readonlyFile = path.join(workspace, 'readonly-summary.md')
+    await fs.writeFile(readonlyFile, '', 'utf8')
+    await fs.chmod(readonlyFile, 0o444)
+    const readonlyRes = await runActionBoundary({
+      cwd: workspace,
+      env: baseEnv({GITHUB_STEP_SUMMARY: readonlyFile}),
+      inputs: {name: 'readonly-summary', path: 'hello.txt'},
+      run: () => runUploadAction({createStore: () => store})
+    })
+    expect(readonlyRes.exitCode).toBe(0)
+    expect(
+      readonlyRes.warnings.some(w => w.includes('Failed to write artifact job summary'))
+    ).toBe(true)
+
+    const paddedPath = `  ${summaryFile}  `
+    const paddedRes = await runActionBoundary({
+      cwd: workspace,
+      env: baseEnv({GITHUB_STEP_SUMMARY: paddedPath}),
+      inputs: {name: 'padded-path', path: 'hello.txt'},
+      run: () => runUploadAction({createStore: () => store})
+    })
+    expect(paddedRes.exitCode).toBe(0)
+    expect(await fs.readFile(summaryFile, 'utf8')).toContain('<td>padded-path</td>')
+
+    await fs.writeFile(path.join(workspace, 'a.txt'), 'alpha')
+    await fs.writeFile(path.join(workspace, 'b.txt'), 'beta')
+    const upA = await runActionBoundary({
+      cwd: workspace,
+      env: baseEnv(),
+      inputs: {name: 'pkg-a', path: 'a.txt', 'include-in-summary': 'false'},
+      run: () => runUploadAction({createStore: () => store})
+    })
+    const upB = await runActionBoundary({
+      cwd: workspace,
+      env: baseEnv(),
+      inputs: {name: 'pkg-b', path: 'b.txt', 'include-in-summary': 'false'},
+      run: () => runUploadAction({createStore: () => store})
+    })
+    expect(upA.exitCode).toBe(0)
+    expect(upB.exitCode).toBe(0)
+
+    const mergeMissing = path.join(workspace, 'merge-missing', 'step-summary.md')
+    const merged = await runActionBoundary({
+      cwd: workspace,
+      env: baseEnv({GITHUB_STEP_SUMMARY: mergeMissing}),
+      inputs: {
+        name: 'merged-deleted',
+        pattern: 'pkg-*',
+        'delete-merged': 'true'
+      },
+      run: () => runMergeAction({createStore: () => store})
+    })
+    expect(merged.exitCode).toBe(0)
+    expect(merged.stdout).toContain('2 artifact(s) have been deleted')
+    expect(merged.warnings.some(w => w.includes('Failed to write artifact job summary'))).toBe(
+      true
+    )
+
+    const scope = parseRunScope({
+      repository: 'org/app',
+      runId: '700',
+      runAttempt: '1'
+    })
+    expect(
+      await store.getManifestWithMeta(scope, parseArtifactName('pkg-a'))
+    ).toBeNull()
+    expect(
+      await store.getManifestWithMeta(scope, parseArtifactName('pkg-b'))
+    ).toBeNull()
+    expect(
+      await store.getManifestWithMeta(scope, parseArtifactName('merged-deleted'))
+    ).not.toBeNull()
+  })
+
+  it('does not write a summary table when delete-merged fails after a successful merge upload', async () => {
+    await fs.writeFile(path.join(workspace, 'a.txt'), 'alpha')
+    await fs.writeFile(path.join(workspace, 'b.txt'), 'beta')
+    const upA = await runActionBoundary({
+      cwd: workspace,
+      env: baseEnv(),
+      inputs: {name: 'pkg-a', path: 'a.txt', 'include-in-summary': 'false'},
+      run: () => runUploadAction({createStore: () => store})
+    })
+    const upB = await runActionBoundary({
+      cwd: workspace,
+      env: baseEnv(),
+      inputs: {name: 'pkg-b', path: 'b.txt', 'include-in-summary': 'false'},
+      run: () => runUploadAction({createStore: () => store})
+    })
+    expect(upA.exitCode).toBe(0)
+    expect(upB.exitCode).toBe(0)
+    expect(await fs.readFile(summaryFile, 'utf8')).toBe('')
+
+    store.deleteArtifact = async () => {
+      throw new Error('DeleteObject 403 AccessDenied')
+    }
+
+    const merged = await runActionBoundary({
+      cwd: workspace,
+      env: baseEnv(),
+      inputs: {
+        name: 'merged-fail-delete',
+        pattern: 'pkg-*',
+        'delete-merged': 'true'
+      },
+      run: () => runMergeAction({createStore: () => store})
+    })
+    expect(merged.exitCode).not.toBe(0)
+    expect(`${merged.stdout}\n${merged.stderr}`).toContain('DeleteObject 403')
+    expect(await fs.readFile(summaryFile, 'utf8')).toBe('')
   })
 })

@@ -9,7 +9,10 @@ import {
   ArtifactValidationError
 } from '../shared/errors.js'
 import {generateArtifactId} from '../shared/ids.js'
-import {writeArtifactSummary} from '../shared/summary.js'
+import {
+  toArtifactSummaryEntry,
+  writeArtifactSummary
+} from '../shared/summary.js'
 import {
   type ArtifactManifestV1,
   type WriteGuard,
@@ -27,10 +30,19 @@ export interface UploadDeps {
   readonly env?: NodeJS.ProcessEnv
 }
 
+export interface UploadedArtifact {
+  readonly name: string
+  readonly size: number
+  readonly digestHex: string
+  readonly artifactUrl: string
+  readonly artifactUrlFormat: 's3' | 'presigned'
+  readonly presignExpiresSeconds: number
+}
+
 export async function runUpload(
   inputs: UploadActionInputs,
   deps: UploadDeps
-): Promise<void> {
+): Promise<UploadedArtifact | undefined> {
   const now = deps.now ?? (() => Date.now())
 
   if (inputs.archive) {
@@ -163,25 +175,18 @@ export async function runUpload(
   core.setOutput('artifact-digest', hexDigest)
   core.setOutput('artifact-url', artifactUrl)
 
-  if (inputs.includeInSummary) {
-    await writeArtifactSummary(
-      {
-        name: artifactName,
-        size: blobResult.size,
-        digestHex: hexDigest,
-        artifactUrl:
-          inputs.artifactUrlFormat === 'presigned'
-            ? {
-                format: 'presigned',
-                url: artifactUrl,
-                expiresInSeconds: inputs.presignExpiresSeconds
-              }
-            : {
-                format: 's3',
-                url: artifactUrl
-              }
-      },
-      deps.env
-    )
+  const uploaded: UploadedArtifact = {
+    name: artifactName,
+    size: blobResult.size,
+    digestHex: hexDigest,
+    artifactUrl,
+    artifactUrlFormat: inputs.artifactUrlFormat,
+    presignExpiresSeconds: inputs.presignExpiresSeconds
   }
+
+  if (inputs.includeInSummary) {
+    await writeArtifactSummary(toArtifactSummaryEntry(uploaded), deps.env)
+  }
+
+  return uploaded
 }

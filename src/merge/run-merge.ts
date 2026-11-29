@@ -6,6 +6,10 @@ import * as path from 'node:path'
 import {verifyDigestAndMaterialize} from '../core/extract-zip.js'
 import {withBlobReadRetry} from '../shared/blob-transfer.js'
 import {ArtifactValidationError, DigestMismatchError} from '../shared/errors.js'
+import {
+  toArtifactSummaryEntry,
+  writeArtifactSummary
+} from '../shared/summary.js'
 import {type ArtifactManifestV1, parseArtifactName} from '../shared/types.js'
 import {resolveSafeArtifactSubdir} from '../shared/validation.js'
 import type {ArtifactStore} from '../storage/store.js'
@@ -58,7 +62,7 @@ export async function runMerge(
       throw new DigestMismatchError(mismatches)
     }
 
-    await runUpload(
+    const uploaded = await runUpload(
       {
         artifactNameRaw: mergedName,
         searchPath: tmpDir,
@@ -70,7 +74,7 @@ export async function runMerge(
         archive: true,
         artifactUrlFormat: inputs.artifactUrlFormat,
         presignExpiresSeconds: inputs.presignExpiresSeconds,
-        includeInSummary: inputs.includeInSummary,
+        includeInSummary: false,
         s3: inputs.s3,
         scope: inputs.scope
       },
@@ -91,6 +95,13 @@ export async function runMerge(
         deleted += 1
       }
       core.info(`The ${deleted} artifact(s) have been deleted`)
+    }
+
+    if (inputs.includeInSummary && uploaded) {
+      await writeArtifactSummary(
+        toArtifactSummaryEntry(uploaded),
+        deps.env
+      )
     }
   } finally {
     await fs.rm(tmpDir, {recursive: true, force: true}).catch(error => {

@@ -45,6 +45,13 @@ export function formatByteSize(bytes: number): string {
     scaled /= 1024
     unitIndex += 1
   }
+  while (
+    unitIndex < SIZE_UNITS.length - 1 &&
+    Number(scaled.toFixed(2)) >= 1024
+  ) {
+    scaled /= 1024
+    unitIndex += 1
+  }
   const unit = SIZE_UNITS[unitIndex] ?? 'B'
   return `${scaled.toFixed(2)} ${unit} (${bytes.toLocaleString('en-US')} B)`
 }
@@ -101,13 +108,29 @@ function formatUrlCell(artifactUrl: ArtifactSummaryUrl): string {
   }
 }
 
-function resetStaleSummaryFilePathCache(targetPath: string): void {
-  const summaryObj: object = core.summary
-  if (
-    '_filePath' in summaryObj &&
-    Reflect.get(summaryObj, '_filePath') !== targetPath
-  ) {
-    Reflect.set(summaryObj, '_filePath', undefined)
+export function toArtifactSummaryEntry(opts: {
+  readonly name: string
+  readonly size: number
+  readonly digestHex: string
+  readonly artifactUrl: string
+  readonly artifactUrlFormat: 's3' | 'presigned'
+  readonly presignExpiresSeconds: number
+}): ArtifactSummaryEntry {
+  return {
+    name: opts.name,
+    size: opts.size,
+    digestHex: opts.digestHex,
+    artifactUrl:
+      opts.artifactUrlFormat === 'presigned'
+        ? {
+            format: 'presigned',
+            url: opts.artifactUrl,
+            expiresInSeconds: opts.presignExpiresSeconds
+          }
+        : {
+            format: 's3',
+            url: opts.artifactUrl
+          }
   }
 }
 
@@ -138,13 +161,10 @@ export async function writeArtifactSummary(
           formatUrlCell(entry.artifactUrl)
         ]
       ])
-
-    if (process.env.GITHUB_STEP_SUMMARY === summaryPath) {
-      resetStaleSummaryFilePathCache(summaryPath)
-      await core.summary.write()
-    } else {
-      await fs.appendFile(summaryPath, core.summary.stringify(), 'utf8')
-    }
+    await fs.appendFile(summaryPath, core.summary.stringify(), 'utf8')
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error)
+    core.warning(`Failed to write artifact job summary: ${message}`)
   } finally {
     core.summary.emptyBuffer()
   }
