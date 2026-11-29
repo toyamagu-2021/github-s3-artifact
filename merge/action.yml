@@ -1,5 +1,9 @@
 name: 'Merge Build Artifacts on S3'
 description: 'Merge one or more S3 artifacts from the same workflow run, compatible with actions/upload-artifact/merge'
+branding:
+  icon: package
+  color: blue
+
 inputs:
   name:
     description: 'The name of the artifact that the artifacts will be merged into.'

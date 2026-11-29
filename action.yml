@@ -1,0 +1,200 @@
+name: 'GitHub S3 Artifact'
+description: 'Drop-in replacement for actions/upload-artifact and download-artifact, storing artifacts on AWS S3 or S3-compatible object storage. Choose upload, download, or merge with the action input.'
+branding:
+  icon: package
+  color: blue
+inputs:
+  action:
+    description: 'Which operation to run: upload, download, or merge.'
+    required: true
+  name:
+    description: >
+      Artifact name. Defaults to artifact for upload and merged-artifacts for merge.
+      For download, omit this input to match all artifacts in scope (mutually exclusive with artifact-ids).
+    required: false
+  path:
+    description: >
+      For upload, a file, directory, or wildcard pattern that describes what to upload (required).
+      For download, the destination directory (supports ~ expansion; defaults to $GITHUB_WORKSPACE).
+      Unused for merge.
+    required: false
+  if-no-files-found:
+    description: 'Upload: behavior if no files are found using the provided path (warn, error, ignore). Default warn.'
+    required: false
+  retention-days:
+    description: >
+      Upload and merge: duration after which the artifact expires in days (0 uses default retention).
+      Recorded as manifest expiresAt and S3 object tag s3-artifact-retention-days.
+    required: false
+  compression-level:
+    description: 'Upload and merge: zlib compression level from 0 (no compression) to 9 (best compression). Default 6.'
+    required: false
+  overwrite:
+    description: 'Upload: if true, an existing artifact with the same name will be replaced. Default false.'
+    required: false
+  include-hidden-files:
+    description: 'Upload and merge: if true, hidden files and directories will be included. Default false.'
+    required: false
+  archive:
+    description: 'Upload: if true, archive into a zip before uploading; if false, upload a single file as-is. Default true.'
+    required: false
+  artifact-ids:
+    description: 'Download: comma-separated artifact IDs to download. Mutually exclusive with name.'
+    required: false
+  pattern:
+    description: >
+      Download: glob pattern matching artifact names (ignored when name is specified).
+      Merge: glob pattern matching artifact names to merge (default *).
+    required: false
+  merge-multiple:
+    description: 'Download: when multiple artifacts are matched, extract into path if true, or <path>/<name> if false. Default false.'
+    required: false
+  github-token:
+    description: 'Download: accepted for drop-in compatibility with actions/download-artifact (unused by the S3 backend).'
+    required: false
+  repository:
+    description: 'Download: repository owner/name scope for artifacts to download. Defaults to the current repository.'
+    required: false
+  run-id:
+    description: 'Download: workflow run ID scope for artifacts to download. Defaults to the current run.'
+    required: false
+  skip-decompress:
+    description: 'Download: if true, write the archive or raw file directly without extracting zip contents. Default false.'
+    required: false
+  digest-mismatch:
+    description: 'Download: behavior when SHA-256 verification fails: ignore, info, warn, or error. Default error.'
+    required: false
+  separate-directories:
+    description: >
+      Merge: if true, each matched artifact is extracted into its own named directory before re-archiving.
+      If false, the extracted files are combined in one directory. Default false.
+    required: false
+  delete-merged:
+    description: >
+      Merge: if true, source artifacts are deleted after the merged artifact is finalized.
+      The manifest object is removed first, then the blob is deleted best-effort. Default false.
+    required: false
+  bucket:
+    description: 'Target S3 bucket name (fallback: S3_ARTIFACT_BUCKET env).'
+    required: false
+  key-prefix:
+    description: 'Optional S3 key prefix (fallback: S3_ARTIFACT_KEY_PREFIX env).'
+    required: false
+  region:
+    description: 'AWS/S3 region (fallbacks: S3_ARTIFACT_REGION, AWS_REGION, AWS_DEFAULT_REGION; defaults to auto with endpoint or us-east-1).'
+    required: false
+  endpoint:
+    description: 'Custom S3-compatible endpoint URL (fallbacks: S3_ARTIFACT_ENDPOINT, AWS_ENDPOINT_URL_S3, AWS_ENDPOINT_URL).'
+    required: false
+  force-path-style:
+    description: 'Use path-style S3 addressing (fallback: S3_ARTIFACT_FORCE_PATH_STYLE env).'
+    required: false
+  access-key-id:
+    description: 'Optional AWS access key ID override (prefer OIDC / standard AWS_* env credentials).'
+    required: false
+  secret-access-key:
+    description: 'Optional AWS secret access key override (masked automatically).'
+    required: false
+  session-token:
+    description: 'Optional AWS session token override (masked automatically).'
+    required: false
+  artifact-url-format:
+    description: 'Upload and merge: artifact-url format. s3 (default) emits s3://<bucket>/<key>. presigned emits a signed GetObject URL. Env fallback: S3_ARTIFACT_URL_FORMAT.'
+    required: false
+  presign-expires-seconds:
+    description: 'Upload and merge: lifetime of a presigned artifact-url, from 1 to 604800 seconds. Default 3600. Env fallback: S3_ARTIFACT_PRESIGN_EXPIRES_SECONDS.'
+    required: false
+
+outputs:
+  artifact-id:
+    description: 'Upload and merge: unique 53-bit integer identifier for the uploaded or merged artifact.'
+    value: ${{ steps.upload.outputs.artifact-id || steps.merge.outputs.artifact-id }}
+  artifact-url:
+    description: 'Upload and merge: S3 URI (s3://<bucket>/<blobKey>) by default, or a presigned GetObject URL when artifact-url-format is presigned.'
+    value: ${{ steps.upload.outputs.artifact-url || steps.merge.outputs.artifact-url }}
+  artifact-digest:
+    description: 'Upload and merge: hex-encoded SHA-256 digest (without sha256: prefix).'
+    value: ${{ steps.upload.outputs.artifact-digest || steps.merge.outputs.artifact-digest }}
+  download-path:
+    description: 'Download: resolved destination path where artifacts were downloaded.'
+    value: ${{ steps.download.outputs.download-path }}
+
+runs:
+  using: composite
+  steps:
+    - name: Validate action input
+      if: ${{ inputs.action != 'upload' && inputs.action != 'download' && inputs.action != 'merge' }}
+      shell: bash
+      run: |
+        echo "::error::Unsupported action '${ACTION}'. Expected upload, download, or merge."
+        exit 1
+      env:
+        ACTION: ${{ inputs.action }}
+    - name: Upload
+      id: upload
+      if: ${{ inputs.action == 'upload' }}
+      uses: ./upload
+      with:
+        name: ${{ inputs.name }}
+        path: ${{ inputs.path }}
+        if-no-files-found: ${{ inputs.if-no-files-found }}
+        retention-days: ${{ inputs.retention-days }}
+        compression-level: ${{ inputs.compression-level }}
+        overwrite: ${{ inputs.overwrite }}
+        include-hidden-files: ${{ inputs.include-hidden-files }}
+        archive: ${{ inputs.archive }}
+        bucket: ${{ inputs.bucket }}
+        key-prefix: ${{ inputs.key-prefix }}
+        region: ${{ inputs.region }}
+        endpoint: ${{ inputs.endpoint }}
+        force-path-style: ${{ inputs.force-path-style }}
+        access-key-id: ${{ inputs.access-key-id }}
+        secret-access-key: ${{ inputs.secret-access-key }}
+        session-token: ${{ inputs.session-token }}
+        artifact-url-format: ${{ inputs.artifact-url-format }}
+        presign-expires-seconds: ${{ inputs.presign-expires-seconds }}
+    - name: Download
+      id: download
+      if: ${{ inputs.action == 'download' }}
+      uses: ./download
+      with:
+        name: ${{ inputs.name }}
+        artifact-ids: ${{ inputs.artifact-ids }}
+        path: ${{ inputs.path }}
+        pattern: ${{ inputs.pattern }}
+        merge-multiple: ${{ inputs.merge-multiple }}
+        github-token: ${{ inputs.github-token }}
+        repository: ${{ inputs.repository }}
+        run-id: ${{ inputs.run-id }}
+        skip-decompress: ${{ inputs.skip-decompress }}
+        digest-mismatch: ${{ inputs.digest-mismatch }}
+        bucket: ${{ inputs.bucket }}
+        key-prefix: ${{ inputs.key-prefix }}
+        region: ${{ inputs.region }}
+        endpoint: ${{ inputs.endpoint }}
+        force-path-style: ${{ inputs.force-path-style }}
+        access-key-id: ${{ inputs.access-key-id }}
+        secret-access-key: ${{ inputs.secret-access-key }}
+        session-token: ${{ inputs.session-token }}
+    - name: Merge
+      id: merge
+      if: ${{ inputs.action == 'merge' }}
+      uses: ./merge
+      with:
+        name: ${{ inputs.name }}
+        pattern: ${{ inputs.pattern }}
+        separate-directories: ${{ inputs.separate-directories }}
+        retention-days: ${{ inputs.retention-days }}
+        compression-level: ${{ inputs.compression-level }}
+        delete-merged: ${{ inputs.delete-merged }}
+        include-hidden-files: ${{ inputs.include-hidden-files }}
+        bucket: ${{ inputs.bucket }}
+        key-prefix: ${{ inputs.key-prefix }}
+        region: ${{ inputs.region }}
+        endpoint: ${{ inputs.endpoint }}
+        force-path-style: ${{ inputs.force-path-style }}
+        access-key-id: ${{ inputs.access-key-id }}
+        secret-access-key: ${{ inputs.secret-access-key }}
+        session-token: ${{ inputs.session-token }}
+        artifact-url-format: ${{ inputs.artifact-url-format }}
+        presign-expires-seconds: ${{ inputs.presign-expires-seconds }}

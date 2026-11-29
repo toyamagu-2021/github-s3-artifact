@@ -1,5 +1,9 @@
 name: 'Download a Build Artifact from S3'
 description: 'Drop-in replacement for actions/download-artifact@v8 retrieving artifacts from AWS S3 or S3-compatible object storage'
+branding:
+  icon: package
+  color: blue
+
 inputs:
   name:
     description: 'Name of the artifact to download. If unspecified, all artifacts matching pattern or run are downloaded.'

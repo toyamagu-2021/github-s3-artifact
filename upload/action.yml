@@ -1,5 +1,9 @@
 name: 'Upload a Build Artifact to S3'
 description: 'Drop-in replacement for actions/upload-artifact@v7 storing artifacts on AWS S3 or S3-compatible object storage'
+branding:
+  icon: package
+  color: blue
+
 inputs:
   name:
     description: 'Artifact name. If `archive` is `false`, the uploaded file basename is used as the artifact name.'
