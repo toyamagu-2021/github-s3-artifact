@@ -198,7 +198,7 @@ When `retention-days` is set (for example `retention-days: 7`), both blob and ma
 | `compression-level` | `'6'` | Zlib level `0`–`9` |
 | `overwrite` | `'false'` | Replace existing artifact with matching name |
 | `include-hidden-files` | `'false'` | Include dotfiles and dot-directories |
-| `archive` | `'true'` | Zip files when `true`; upload a single raw file when `false` |
+| `archive` | `'true'` | Zip files when `true` (preserving execute bits on Linux/macOS); upload a single raw file when `false` (permissions not preserved) |
 | `bucket` | `$S3_ARTIFACT_BUCKET` | Target S3 bucket (required via input or env) |
 | `key-prefix` | `$S3_ARTIFACT_KEY_PREFIX` | Optional object key prefix |
 | `region` | `$S3_ARTIFACT_REGION`, `$AWS_REGION`, `$AWS_DEFAULT_REGION` | S3 region (`auto` when `endpoint` is set, otherwise `us-east-1`) |
@@ -255,6 +255,10 @@ When `retention-days` is set (for example `retention-days: 7`), both blob and ma
 | `artifact-id` | Unique 53-bit safe integer artifact ID for the merged artifact |
 | `artifact-digest` | 64-char hex SHA-256 digest (without `sha256:` prefix) |
 | `artifact-url` | S3 URI (`s3://<bucket>/<blobKey>`) by default, or a presigned `GetObject` URL when `artifact-url-format` is `presigned` |
+
+## File Permissions
+
+When `archive: true` (the default), `upload` records POSIX permission bits (`0o777`) in the zip archive, and `download` (as well as `merge`) restores execute bits (`0o111`) on Linux and macOS for entries created on Unix or macOS. Special bits (`setuid`, `setgid`, sticky) are never applied, and Windows-origin zip entries do not alter Unix permissions. On Windows runners, `chmod` is skipped cleanly. When `archive: false`, files are stored as raw S3 objects without zip metadata, so execute bits are not applicable.
 
 ## Runtime Tuning Environment Variables
 

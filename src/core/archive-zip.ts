@@ -38,7 +38,11 @@ export async function createZipArchiveStream(
     const resolvedSource = entry.isSymbolicLink
       ? await fs.realpath(entry.sourcePath)
       : entry.sourcePath
-    archive.file(resolvedSource, {name: entry.archivePath})
+    const stat = await fs.stat(resolvedSource)
+    archive.file(resolvedSource, {
+      name: entry.archivePath,
+      mode: stat.mode & 0o777
+    })
   }
 
   void archive.finalize()

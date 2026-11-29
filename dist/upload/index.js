@@ -57029,21 +57029,21 @@ async function* exploreWalkAsync(dir, path9, followSymlinks, useStat, shouldSkip
     const filename = dir + "/" + name;
     const relative2 = filename.slice(1);
     const absolute = path9 + "/" + relative2;
-    let stat4 = file;
-    if (useStat || followSymlinks) stat4 = await getStat(absolute, followSymlinks) ?? stat4;
-    if (stat4.isDirectory()) {
+    let stat5 = file;
+    if (useStat || followSymlinks) stat5 = await getStat(absolute, followSymlinks) ?? stat5;
+    if (stat5.isDirectory()) {
       if (!shouldSkip(relative2)) {
         yield {
           relative: relative2,
           absolute,
-          stat: stat4
+          stat: stat5
         };
         yield* exploreWalkAsync(filename, path9, followSymlinks, useStat, shouldSkip, false);
       }
     } else yield {
       relative: relative2,
       absolute,
-      stat: stat4
+      stat: stat5
     };
   }
 }
@@ -59502,7 +59502,11 @@ async function createZipArchiveStream(entries, compressionLevel = DEFAULT_COMPRE
   archive.pipe(output);
   for (const entry of entries) {
     const resolvedSource = entry.isSymbolicLink ? await fs4.realpath(entry.sourcePath) : entry.sourcePath;
-    archive.file(resolvedSource, { name: entry.archivePath });
+    const stat5 = await fs4.stat(resolvedSource);
+    archive.file(resolvedSource, {
+      name: entry.archivePath,
+      mode: stat5.mode & 511
+    });
   }
   void archive.finalize();
   return output;
