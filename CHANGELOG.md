@@ -1,5 +1,16 @@
 # Changelog
 
+## [0.3.0](https://github.com/toyamagu-2021/github-s3-artifact/compare/v0.2.0...v0.3.0) (2026-11-29)
+
+
+### ⚠ BREAKING CHANGES
+
+* **summary:** replace include-in-summary with summary (auto | metadata | with-links | off) ([#53](https://github.com/toyamagu-2021/github-s3-artifact/issues/53))
+
+### Features
+
+* **summary:** replace include-in-summary with summary (auto | metadata | with-links | off) ([#53](https://github.com/toyamagu-2021/github-s3-artifact/issues/53)) ([373f008](https://github.com/toyamagu-2021/github-s3-artifact/commit/373f008b286511b57a36d24a1971b4baa4f33f68))
+
 ## [0.2.0](https://github.com/toyamagu-2021/github-s3-artifact/compare/v0.1.4...v0.2.0) (2026-11-29)
 
 
