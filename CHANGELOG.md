@@ -1,5 +1,20 @@
 # Changelog
 
+## [0.2.0](https://github.com/toyamagu-2021/github-s3-artifact/compare/v0.1.4...v0.2.0) (2026-11-29)
+
+
+### Features
+
+* **presign:** support dedicated credentials for presigned artifact URLs ([#44](https://github.com/toyamagu-2021/github-s3-artifact/issues/44)) ([1adf41b](https://github.com/toyamagu-2021/github-s3-artifact/commit/1adf41b51561330240e225380ccd43b20e62a42f))
+* **summary:** write uploaded and merged artifacts to GitHub Job Summary ([#50](https://github.com/toyamagu-2021/github-s3-artifact/issues/50)) ([47fb8f9](https://github.com/toyamagu-2021/github-s3-artifact/commit/47fb8f998706df5f0da03af1b94c5ea0e3f3c492))
+* **zip:** add ZIP64 support for archives over 4 GiB ([#51](https://github.com/toyamagu-2021/github-s3-artifact/issues/51)) ([0e7ec6a](https://github.com/toyamagu-2021/github-s3-artifact/commit/0e7ec6a63d1889f286c46fc1328c696fb055f34a))
+* **zip:** preserve execute bits on archive extraction ([#47](https://github.com/toyamagu-2021/github-s3-artifact/issues/47)) ([6ca9c6e](https://github.com/toyamagu-2021/github-s3-artifact/commit/6ca9c6e497bc4ca955f4d2151569649a78e7a960))
+
+
+### Bug Fixes
+
+* shorten root action description for Marketplace (under 125 chars) ([#45](https://github.com/toyamagu-2021/github-s3-artifact/issues/45)) ([114494a](https://github.com/toyamagu-2021/github-s3-artifact/commit/114494a772fa9c44dd6401f7fe5b5d796844e3c4)), closes [#42](https://github.com/toyamagu-2021/github-s3-artifact/issues/42)
+
 ## [0.1.4](https://github.com/toyamagu-2021/github-s3-artifact/compare/v0.1.3...v0.1.4) (2026-11-28)
 
 
