@@ -5,10 +5,14 @@ import * as path from 'node:path'
 import {runActionBoundary} from '../helpers/action-harness.js'
 import {runDownloadAction} from '../../src/download/action.js'
 import {runMergeAction} from '../../src/merge/action.js'
+import {ArtifactValidationError} from '../../src/shared/errors.js'
 import {
+  detectRepositoryVisibility,
   escapeHtml,
   formatByteSize,
   formatDuration,
+  parseRepositoryVisibilityFromEventPayload,
+  parseSummaryMode,
   writeArtifactSummary
 } from '../../src/shared/summary.js'
 import {parseArtifactName, parseBucketName, parseRunScope} from '../../src/shared/types.js'
@@ -46,6 +50,16 @@ describe('job summary output', () => {
     ...extra
   })
 
+  const writeEventFile = async (
+    filename: string,
+    content: unknown
+  ): Promise<string> => {
+    const filePath = path.join(workspace, filename)
+    const raw = typeof content === 'string' ? content : JSON.stringify(content)
+    await fs.writeFile(filePath, raw, 'utf8')
+    return filePath
+  }
+
   it('writes a summary table for upload by default with s3:// URL', async () => {
     await fs.writeFile(path.join(workspace, 'hello.txt'), 'hello world')
 
@@ -71,6 +85,7 @@ describe('job summary output', () => {
     expect(summary).toMatch(/<td>\d+ B<\/td>/)
     expect(summary).toContain(`<td><code>${digest}</code></td>`)
     expect(summary).toContain(`<td><code>${url}</code></td>`)
+    expect(summary).not.toContain('with-links')
 
     await fs.writeFile(path.join(workspace, 'second.txt'), 'second artifact')
     const second = await runActionBoundary({
@@ -86,12 +101,15 @@ describe('job summary output', () => {
     expect(combined.match(/<table>/g)).toHaveLength(2)
   })
 
-  it('writes a clickable link with expiry duration when artifact-url-format is presigned', async () => {
+  it('renders presigned download links in auto mode for confirmed private and internal repositories', async () => {
     await fs.writeFile(path.join(workspace, 'bundle.bin'), 'A'.repeat(2048))
+    const privateEvent = await writeEventFile('event-private.json', {
+      repository: {visibility: 'private'}
+    })
 
     const res = await runActionBoundary({
       cwd: workspace,
-      env: baseEnv(),
+      env: baseEnv({GITHUB_EVENT_PATH: privateEvent}),
       inputs: {
         name: 'signed-bundle',
         path: 'bundle.bin',
@@ -114,134 +132,461 @@ describe('job summary output', () => {
       `<a href="${escapeHtml(url)}">Download</a> (expires in 1h 1m)`
     )
     expect(summary).toContain('&amp;X-Amz-Expires=3660')
+    expect(summary).not.toContain('with-links')
+
+    await fs.writeFile(summaryFile, '', 'utf8')
+    const internalEvent = await writeEventFile('event-internal.json', {
+      repository: {visibility: 'internal', private: false}
+    })
+    await fs.writeFile(path.join(workspace, 'internal.bin'), 'B'.repeat(1024))
+    const internalRes = await runActionBoundary({
+      cwd: workspace,
+      env: baseEnv({GITHUB_EVENT_PATH: internalEvent}),
+      inputs: {
+        name: 'internal-bundle',
+        path: 'internal.bin',
+        'artifact-url-format': 'presigned',
+        'presign-expires-seconds': '120'
+      },
+      run: () => runUploadAction({createStore: () => store})
+    })
+    expect(internalRes.exitCode).toBe(0)
+    const internalSummary = await fs.readFile(summaryFile, 'utf8')
+    expect(internalSummary).toContain(
+      `<a href="${escapeHtml(internalRes.outputs['artifact-url']!)}">Download</a> (expires in 2m)`
+    )
+    expect(internalSummary).not.toContain('with-links')
+
+    await fs.writeFile(summaryFile, '', 'utf8')
+    const privateBoolEvent = await writeEventFile('event-private-bool.json', {
+      repository: {private: true}
+    })
+    const boolRes = await runActionBoundary({
+      cwd: workspace,
+      env: baseEnv({GITHUB_EVENT_PATH: privateBoolEvent}),
+      inputs: {
+        name: 'private-bool-bundle',
+        path: 'internal.bin',
+        'artifact-url-format': 'presigned',
+        'presign-expires-seconds': '60'
+      },
+      run: () => runUploadAction({createStore: () => store})
+    })
+    expect(boolRes.exitCode).toBe(0)
+    const boolSummary = await fs.readFile(summaryFile, 'utf8')
+    expect(boolSummary).toContain(
+      `<a href="${escapeHtml(boolRes.outputs['artifact-url']!)}">Download</a> (expires in 1m)`
+    )
   })
 
-  it('writes a summary table for merge by default and supports presigned URLs', async () => {
+  it('omits presigned links in auto mode for public and unknown repos while preserving outputs.artifact-url', async () => {
+    await fs.writeFile(path.join(workspace, 'pub.txt'), 'public payload')
+    const publicEvent = await writeEventFile('event-public.json', {
+      repository: {visibility: 'public', private: false}
+    })
+
+    const pubRes = await runActionBoundary({
+      cwd: workspace,
+      env: baseEnv({GITHUB_EVENT_PATH: publicEvent}),
+      inputs: {
+        name: 'public-art',
+        path: 'pub.txt',
+        'artifact-url-format': 'presigned',
+        'presign-expires-seconds': '300'
+      },
+      run: () => runUploadAction({createStore: () => store})
+    })
+
+    expect(pubRes.exitCode).toBe(0)
+    const signedUrl = pubRes.outputs['artifact-url']!
+    expect(signedUrl).toContain('https://signed.example/')
+    expect(signedUrl).toContain('X-Amz-Algorithm=AWS4-HMAC-SHA256')
+
+    const pubSummary = await fs.readFile(summaryFile, 'utf8')
+    expect(pubSummary).toContain('<td>public-art</td>')
+    expect(pubSummary).toContain('<code>s3://summary-bucket/ci/org/app/runs/700/blobs/')
+    expect(pubSummary).not.toContain('https://signed.example/')
+    expect(pubSummary).not.toContain('X-Amz-Algorithm')
+    expect(pubSummary).not.toContain('<a href=')
+    expect(pubSummary).toContain('repository is public')
+    expect(pubSummary).toContain('summary: with-links')
+    expect(pubRes.stdout).toContain('repository is public')
+    expect(pubRes.stdout).toContain('summary: with-links')
+
+    await fs.writeFile(summaryFile, '', 'utf8')
+    const publicBoolEvent = await writeEventFile('event-public-bool.json', {
+      repository: {private: false}
+    })
+    const pubBoolRes = await runActionBoundary({
+      cwd: workspace,
+      env: baseEnv({GITHUB_EVENT_PATH: publicBoolEvent}),
+      inputs: {
+        name: 'public-bool-art',
+        path: 'pub.txt',
+        'artifact-url-format': 'presigned'
+      },
+      run: () => runUploadAction({createStore: () => store})
+    })
+    expect(pubBoolRes.exitCode).toBe(0)
+    expect(pubBoolRes.outputs['artifact-url']).toContain('https://signed.example/')
+    const pubBoolSummary = await fs.readFile(summaryFile, 'utf8')
+    expect(pubBoolSummary).not.toContain('https://signed.example/')
+    expect(pubBoolSummary).toContain('<code>s3://summary-bucket/')
+    expect(pubBoolSummary).toContain('repository is public')
+
+    await fs.writeFile(summaryFile, '', 'utf8')
+    const unknownRes = await runActionBoundary({
+      cwd: workspace,
+      env: baseEnv(),
+      inputs: {
+        name: 'unknown-vis-art',
+        path: 'pub.txt',
+        'artifact-url-format': 'presigned'
+      },
+      run: () => runUploadAction({createStore: () => store})
+    })
+    expect(unknownRes.exitCode).toBe(0)
+    expect(unknownRes.outputs['artifact-url']).toContain('https://signed.example/')
+    const unknownSummary = await fs.readFile(summaryFile, 'utf8')
+    expect(unknownSummary).toContain('<code>s3://summary-bucket/')
+    expect(unknownSummary).not.toContain('https://signed.example/')
+    expect(unknownSummary).toContain('repository visibility is unknown')
+    expect(unknownSummary).toContain('summary: with-links')
+    expect(unknownRes.stdout).toContain('repository visibility is unknown')
+    expect(unknownRes.stdout).toContain('summary: with-links')
+
+    await fs.writeFile(summaryFile, '', 'utf8')
+    const badJsonEvent = await writeEventFile('event-bad.json', '{not valid json')
+    const badJsonRes = await runActionBoundary({
+      cwd: workspace,
+      env: baseEnv({GITHUB_EVENT_PATH: badJsonEvent}),
+      inputs: {
+        name: 'bad-json-art',
+        path: 'pub.txt',
+        'artifact-url-format': 'presigned'
+      },
+      run: () => runUploadAction({createStore: () => store})
+    })
+    expect(badJsonRes.exitCode).toBe(0)
+    expect(badJsonRes.outputs['artifact-url']).toContain('https://signed.example/')
+    const badJsonSummary = await fs.readFile(summaryFile, 'utf8')
+    expect(badJsonSummary).not.toContain('https://signed.example/')
+    expect(badJsonSummary).toContain('<code>s3://summary-bucket/')
+    expect(badJsonSummary).toContain('repository visibility is unknown')
+  })
+
+  it('never renders presigned links in metadata mode even on private repositories, while keeping outputs.artifact-url', async () => {
+    await fs.writeFile(path.join(workspace, 'secret.txt'), 'private data')
+    const privateEvent = await writeEventFile('event-private-meta.json', {
+      repository: {visibility: 'private'}
+    })
+
+    const res = await runActionBoundary({
+      cwd: workspace,
+      env: baseEnv({GITHUB_EVENT_PATH: privateEvent}),
+      inputs: {
+        name: 'meta-only',
+        path: 'secret.txt',
+        'artifact-url-format': 'presigned',
+        summary: 'metadata'
+      },
+      run: () => runUploadAction({createStore: () => store})
+    })
+
+    expect(res.exitCode).toBe(0)
+    expect(res.outputs['artifact-url']).toContain('https://signed.example/')
+    const summary = await fs.readFile(summaryFile, 'utf8')
+    expect(summary).toContain('<td>meta-only</td>')
+    expect(summary).toContain('<code>s3://summary-bucket/ci/org/app/runs/700/blobs/')
+    expect(summary).not.toContain('https://signed.example/')
+    expect(summary).not.toContain('<a href=')
+    expect(summary).not.toContain('with-links')
+    expect(res.stdout).not.toContain('summary: with-links')
+  })
+
+  it('renders presigned links in with-links mode even on public or unknown repositories, and s3:// for s3 format', async () => {
+    await fs.writeFile(path.join(workspace, 'release.txt'), 'public release')
+    const publicEvent = await writeEventFile('event-public-links.json', {
+      repository: {visibility: 'public'}
+    })
+
+    const res = await runActionBoundary({
+      cwd: workspace,
+      env: baseEnv({GITHUB_EVENT_PATH: publicEvent}),
+      inputs: {
+        name: 'public-with-links',
+        path: 'release.txt',
+        'artifact-url-format': 'presigned',
+        'presign-expires-seconds': '300',
+        summary: 'with-links'
+      },
+      run: () => runUploadAction({createStore: () => store})
+    })
+
+    expect(res.exitCode).toBe(0)
+    const url = res.outputs['artifact-url']!
+    const summary = await fs.readFile(summaryFile, 'utf8')
+    expect(summary).toContain('<td>public-with-links</td>')
+    expect(summary).toContain(
+      `<a href="${escapeHtml(url)}">Download</a> (expires in 5m)`
+    )
+    expect(summary).not.toContain('omitted')
+
+    await fs.writeFile(summaryFile, '', 'utf8')
+    const s3Res = await runActionBoundary({
+      cwd: workspace,
+      env: baseEnv({GITHUB_EVENT_PATH: publicEvent}),
+      inputs: {
+        name: 's3-with-links',
+        path: 'release.txt',
+        'artifact-url-format': 's3',
+        summary: 'with-links'
+      },
+      run: () => runUploadAction({createStore: () => store})
+    })
+    expect(s3Res.exitCode).toBe(0)
+    const s3Summary = await fs.readFile(summaryFile, 'utf8')
+    expect(s3Summary).toContain(`<td><code>${s3Res.outputs['artifact-url']}</code></td>`)
+    expect(s3Summary).not.toContain('<a href=')
+  })
+
+  it('writes a summary table for merge respecting summary modes and repository visibility', async () => {
     await fs.writeFile(path.join(workspace, 'a.txt'), 'alpha')
     await fs.writeFile(path.join(workspace, 'b.txt'), 'beta')
 
     const upA = await runActionBoundary({
       cwd: workspace,
       env: baseEnv(),
-      inputs: {name: 'pkg-a', path: 'a.txt', 'include-in-summary': 'false'},
+      inputs: {name: 'pkg-a', path: 'a.txt', summary: 'off'},
       run: () => runUploadAction({createStore: () => store})
     })
     const upB = await runActionBoundary({
       cwd: workspace,
       env: baseEnv(),
-      inputs: {name: 'pkg-b', path: 'b.txt', 'include-in-summary': 'false'},
+      inputs: {name: 'pkg-b', path: 'b.txt', summary: 'off'},
       run: () => runUploadAction({createStore: () => store})
     })
     expect(upA.exitCode).toBe(0)
     expect(upB.exitCode).toBe(0)
     expect(await fs.readFile(summaryFile, 'utf8')).toBe('')
 
-    const merged = await runActionBoundary({
+    const privateEvent = await writeEventFile('event-merge-private.json', {
+      repository: {visibility: 'private'}
+    })
+    const mergedPrivate = await runActionBoundary({
       cwd: workspace,
-      env: baseEnv(),
+      env: baseEnv({GITHUB_EVENT_PATH: privateEvent}),
       inputs: {
-        name: 'merged-all',
+        name: 'merged-private',
         pattern: 'pkg-*',
         'artifact-url-format': 'presigned',
         'presign-expires-seconds': '300'
       },
       run: () => runMergeAction({createStore: () => store})
     })
-
-    expect(merged.exitCode).toBe(0)
-    const digest = merged.outputs['artifact-digest']!
-    const url = merged.outputs['artifact-url']!
-    const summary = await fs.readFile(summaryFile, 'utf8')
-
-    expect(summary).toContain('<td>merged-all</td>')
-    expect(summary).toContain(`<td><code>${digest}</code></td>`)
-    expect(summary).toContain(
+    expect(mergedPrivate.exitCode).toBe(0)
+    const digest = mergedPrivate.outputs['artifact-digest']!
+    const url = mergedPrivate.outputs['artifact-url']!
+    const privateSummary = await fs.readFile(summaryFile, 'utf8')
+    expect(privateSummary).toContain('<td>merged-private</td>')
+    expect(privateSummary).toContain(`<td><code>${digest}</code></td>`)
+    expect(privateSummary).toContain(
       `<a href="${escapeHtml(url)}">Download</a> (expires in 5m)`
     )
+
+    await fs.writeFile(summaryFile, '', 'utf8')
+    const publicEvent = await writeEventFile('event-merge-public.json', {
+      repository: {visibility: 'public'}
+    })
+    const mergedPublic = await runActionBoundary({
+      cwd: workspace,
+      env: baseEnv({GITHUB_EVENT_PATH: publicEvent}),
+      inputs: {
+        name: 'merged-public',
+        pattern: 'pkg-*',
+        'artifact-url-format': 'presigned',
+        'presign-expires-seconds': '300'
+      },
+      run: () => runMergeAction({createStore: () => store})
+    })
+    expect(mergedPublic.exitCode).toBe(0)
+    expect(mergedPublic.outputs['artifact-url']).toContain('https://signed.example/')
+    const publicSummary = await fs.readFile(summaryFile, 'utf8')
+    expect(publicSummary).toContain('<td>merged-public</td>')
+    expect(publicSummary).toContain('<code>s3://summary-bucket/')
+    expect(publicSummary).not.toContain('https://signed.example/')
+    expect(publicSummary).toContain('repository is public')
+    expect(publicSummary).toContain('summary: with-links')
+    expect(mergedPublic.stdout).toContain('repository is public')
   })
 
-  it('skips summary when include-in-summary is false or S3_ARTIFACT_INCLUDE_IN_SUMMARY is false', async () => {
+  it('skips summary when summary is off or S3_ARTIFACT_SUMMARY is off, and respects input over env precedence', async () => {
     await fs.writeFile(path.join(workspace, 'a.txt'), 'alpha')
+    const publicEvent = await writeEventFile('event-precedence-public.json', {
+      repository: {visibility: 'public'}
+    })
 
-    const uploadInputFalse = await runActionBoundary({
+    const uploadInputOff = await runActionBoundary({
       cwd: workspace,
       env: baseEnv(),
-      inputs: {name: 'skip-input', path: 'a.txt', 'include-in-summary': 'false'},
+      inputs: {name: 'skip-input', path: 'a.txt', summary: 'off'},
       run: () => runUploadAction({createStore: () => store})
     })
-    expect(uploadInputFalse.exitCode).toBe(0)
+    expect(uploadInputOff.exitCode).toBe(0)
     expect(await fs.readFile(summaryFile, 'utf8')).toBe('')
 
-    const uploadEnvFalse = await runActionBoundary({
+    const uploadEnvOff = await runActionBoundary({
       cwd: workspace,
-      env: baseEnv({S3_ARTIFACT_INCLUDE_IN_SUMMARY: 'false'}),
+      env: baseEnv({S3_ARTIFACT_SUMMARY: 'off'}),
       inputs: {name: 'skip-env', path: 'a.txt'},
       run: () => runUploadAction({createStore: () => store})
     })
-    expect(uploadEnvFalse.exitCode).toBe(0)
+    expect(uploadEnvOff.exitCode).toBe(0)
     expect(await fs.readFile(summaryFile, 'utf8')).toBe('')
 
-    const mergeEnvFalse = await runActionBoundary({
+    const mergeEnvOff = await runActionBoundary({
       cwd: workspace,
-      env: baseEnv({S3_ARTIFACT_INCLUDE_IN_SUMMARY: 'false'}),
+      env: baseEnv({S3_ARTIFACT_SUMMARY: 'OFF'}),
       inputs: {name: 'merged-skip-env', pattern: 'skip-env'},
       run: () => runMergeAction({createStore: () => store})
     })
-    expect(mergeEnvFalse.exitCode).toBe(0)
+    expect(mergeEnvOff.exitCode).toBe(0)
     expect(await fs.readFile(summaryFile, 'utf8')).toBe('')
 
-    const mergeInputFalse = await runActionBoundary({
+    const mergeInputOff = await runActionBoundary({
       cwd: workspace,
       env: baseEnv(),
       inputs: {
         name: 'merged-skip-input',
         pattern: 'skip-input',
-        'include-in-summary': 'false'
+        summary: 'off'
       },
       run: () => runMergeAction({createStore: () => store})
     })
-    expect(mergeInputFalse.exitCode).toBe(0)
+    expect(mergeInputOff.exitCode).toBe(0)
     expect(await fs.readFile(summaryFile, 'utf8')).toBe('')
 
     const inputOverridesEnv = await runActionBoundary({
       cwd: workspace,
-      env: baseEnv({S3_ARTIFACT_INCLUDE_IN_SUMMARY: 'false'}),
-      inputs: {name: 'override-true', path: 'a.txt', 'include-in-summary': 'true'},
+      env: baseEnv({
+        S3_ARTIFACT_SUMMARY: 'off',
+        GITHUB_EVENT_PATH: publicEvent
+      }),
+      inputs: {
+        name: 'override-links',
+        path: 'a.txt',
+        'artifact-url-format': 'presigned',
+        summary: '  With-Links  '
+      },
       run: () => runUploadAction({createStore: () => store})
     })
     expect(inputOverridesEnv.exitCode).toBe(0)
-    expect(await fs.readFile(summaryFile, 'utf8')).toContain('<td>override-true</td>')
+    const overrideSummary = await fs.readFile(summaryFile, 'utf8')
+    expect(overrideSummary).toContain('<td>override-links</td>')
+    expect(overrideSummary).toContain('<a href="https://signed.example/')
   })
 
-  it('rejects invalid boolean values for include-in-summary and treats whitespace env as unset', async () => {
+  it('rejects invalid summary values and treats whitespace env as unset (auto)', async () => {
     await fs.writeFile(path.join(workspace, 'a.txt'), 'alpha')
+
+    for (const invalid of ['true', 'false', 'yes', 'full']) {
+      expect(() => parseSummaryMode(invalid)).toThrow(ArtifactValidationError)
+      expect(() => parseSummaryMode(invalid)).toThrow(/auto, metadata, with-links, off/)
+    }
 
     const badUpload = await runActionBoundary({
       cwd: workspace,
       env: baseEnv(),
-      inputs: {name: 'bad-bool', path: 'a.txt', 'include-in-summary': 'yes'},
+      inputs: {name: 'bad-summary', path: 'a.txt', summary: 'true'},
       run: () => runUploadAction({createStore: () => store})
     })
     expect(badUpload.exitCode).not.toBe(0)
-    expect(`${badUpload.stdout}\n${badUpload.stderr}`).toContain('include-in-summary')
+    expect(`${badUpload.stdout}\n${badUpload.stderr}`).toContain('summary')
+    expect(`${badUpload.stdout}\n${badUpload.stderr}`).toContain('with-links')
 
     const badMerge = await runActionBoundary({
       cwd: workspace,
-      env: baseEnv({S3_ARTIFACT_INCLUDE_IN_SUMMARY: '1'}),
-      inputs: {name: 'bad-merge-bool', pattern: '*'},
+      env: baseEnv({S3_ARTIFACT_SUMMARY: 'false'}),
+      inputs: {name: 'bad-merge-summary', pattern: '*'},
       run: () => runMergeAction({createStore: () => store})
     })
     expect(badMerge.exitCode).not.toBe(0)
-    expect(`${badMerge.stdout}\n${badMerge.stderr}`).toContain('include-in-summary')
+    expect(`${badMerge.stdout}\n${badMerge.stderr}`).toContain('summary')
+    expect(`${badMerge.stdout}\n${badMerge.stderr}`).toContain('metadata')
 
     const blankEnv = await runActionBoundary({
       cwd: workspace,
-      env: baseEnv({S3_ARTIFACT_INCLUDE_IN_SUMMARY: '   '}),
+      env: baseEnv({S3_ARTIFACT_SUMMARY: '   '}),
       inputs: {name: 'blank-env', path: 'a.txt'},
       run: () => runUploadAction({createStore: () => store})
     })
     expect(blankEnv.exitCode).toBe(0)
     expect(await fs.readFile(summaryFile, 'utf8')).toContain('<td>blank-env</td>')
+  })
+
+  it('detects repository visibility from GITHUB_EVENT_PATH and fails closed on missing or invalid data', async () => {
+    expect(
+      parseRepositoryVisibilityFromEventPayload({repository: {visibility: 'private'}})
+    ).toBe('private')
+    expect(
+      parseRepositoryVisibilityFromEventPayload({repository: {visibility: 'INTERNAL'}})
+    ).toBe('private')
+    expect(
+      parseRepositoryVisibilityFromEventPayload({repository: {visibility: 'public'}})
+    ).toBe('public')
+    expect(
+      parseRepositoryVisibilityFromEventPayload({
+        repository: {visibility: 'public', private: true}
+      })
+    ).toBe('public')
+    expect(
+      parseRepositoryVisibilityFromEventPayload({
+        repository: {visibility: 'unrecognized', private: true}
+      })
+    ).toBe('unknown')
+    expect(
+      parseRepositoryVisibilityFromEventPayload({
+        repository: {visibility: '', private: true}
+      })
+    ).toBe('unknown')
+    expect(
+      parseRepositoryVisibilityFromEventPayload({
+        repository: {visibility: null, private: true}
+      })
+    ).toBe('private')
+    expect(
+      parseRepositoryVisibilityFromEventPayload({repository: {private: true}})
+    ).toBe('private')
+    expect(
+      parseRepositoryVisibilityFromEventPayload({repository: {private: false}})
+    ).toBe('public')
+    expect(
+      parseRepositoryVisibilityFromEventPayload({repository: {private: 'true'}})
+    ).toBe('unknown')
+    expect(parseRepositoryVisibilityFromEventPayload({repository: {}})).toBe('unknown')
+    expect(parseRepositoryVisibilityFromEventPayload({})).toBe('unknown')
+    expect(parseRepositoryVisibilityFromEventPayload(null)).toBe('unknown')
+    expect(parseRepositoryVisibilityFromEventPayload([])).toBe('unknown')
+
+    expect(await detectRepositoryVisibility({})).toBe('unknown')
+    expect(await detectRepositoryVisibility({GITHUB_EVENT_PATH: '   '})).toBe('unknown')
+    expect(
+      await detectRepositoryVisibility({
+        GITHUB_EVENT_PATH: path.join(workspace, 'does-not-exist.json')
+      })
+    ).toBe('unknown')
+
+    const privatePath = await writeEventFile('detect-private.json', {
+      repository: {visibility: 'private'}
+    })
+    expect(
+      await detectRepositoryVisibility({GITHUB_EVENT_PATH: `  ${privatePath}  `})
+    ).toBe('private')
+
+    const invalidJsonPath = await writeEventFile('detect-invalid.json', 'not-json')
+    expect(
+      await detectRepositoryVisibility({GITHUB_EVENT_PATH: invalidJsonPath})
+    ).toBe('unknown')
   })
 
   it('does not write summary when if-no-files-found is warn or ignore with zero matched files', async () => {
@@ -307,7 +652,7 @@ describe('job summary output', () => {
     const up = await runActionBoundary({
       cwd: workspace,
       env: baseEnv(),
-      inputs: {name: 'dl-target', path: 'a.txt', 'include-in-summary': 'false'},
+      inputs: {name: 'dl-target', path: 'a.txt', summary: 'off'},
       run: () => runUploadAction({createStore: () => store})
     })
     expect(up.exitCode).toBe(0)
@@ -330,10 +675,12 @@ describe('job summary output', () => {
         digestHex: 'a'.repeat(64),
         artifactUrl: {
           format: 'presigned',
-          url: 'javascript:alert(1)',
+          s3Uri: 's3://bucket/blob-1',
+          presignedUrl: 'javascript:alert(1)',
           expiresInSeconds: 90
         }
       },
+      'with-links',
       {GITHUB_STEP_SUMMARY: summaryFile}
     )
 
@@ -346,9 +693,10 @@ describe('job summary output', () => {
         digestHex: 'b'.repeat(64),
         artifactUrl: {
           format: 's3',
-          url: 's3://bucket/a&b<c>'
+          s3Uri: 's3://bucket/a&b<c>'
         }
       },
+      'auto',
       {GITHUB_STEP_SUMMARY: secondSummaryFile}
     )
 
@@ -445,13 +793,13 @@ describe('job summary output', () => {
     const upA = await runActionBoundary({
       cwd: workspace,
       env: baseEnv(),
-      inputs: {name: 'pkg-a', path: 'a.txt', 'include-in-summary': 'false'},
+      inputs: {name: 'pkg-a', path: 'a.txt', summary: 'off'},
       run: () => runUploadAction({createStore: () => store})
     })
     const upB = await runActionBoundary({
       cwd: workspace,
       env: baseEnv(),
-      inputs: {name: 'pkg-b', path: 'b.txt', 'include-in-summary': 'false'},
+      inputs: {name: 'pkg-b', path: 'b.txt', summary: 'off'},
       run: () => runUploadAction({createStore: () => store})
     })
     expect(upA.exitCode).toBe(0)
@@ -496,13 +844,13 @@ describe('job summary output', () => {
     const upA = await runActionBoundary({
       cwd: workspace,
       env: baseEnv(),
-      inputs: {name: 'pkg-a', path: 'a.txt', 'include-in-summary': 'false'},
+      inputs: {name: 'pkg-a', path: 'a.txt', summary: 'off'},
       run: () => runUploadAction({createStore: () => store})
     })
     const upB = await runActionBoundary({
       cwd: workspace,
       env: baseEnv(),
-      inputs: {name: 'pkg-b', path: 'b.txt', 'include-in-summary': 'false'},
+      inputs: {name: 'pkg-b', path: 'b.txt', summary: 'off'},
       run: () => runUploadAction({createStore: () => store})
     })
     expect(upA.exitCode).toBe(0)

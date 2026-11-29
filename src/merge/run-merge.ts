@@ -74,7 +74,7 @@ export async function runMerge(
         archive: true,
         artifactUrlFormat: inputs.artifactUrlFormat,
         presignExpiresSeconds: inputs.presignExpiresSeconds,
-        includeInSummary: false,
+        summary: 'off',
         s3: inputs.s3,
         scope: inputs.scope
       },
@@ -97,9 +97,10 @@ export async function runMerge(
       core.info(`The ${deleted} artifact(s) have been deleted`)
     }
 
-    if (inputs.includeInSummary && uploaded) {
+    if (inputs.summary !== 'off' && uploaded) {
       await writeArtifactSummary(
         toArtifactSummaryEntry(uploaded),
+        inputs.summary,
         deps.env
       )
     }

@@ -71,10 +71,13 @@ inputs:
   presign-session-token:
     description: 'Optional AWS session token used only to sign presigned artifact-url (masked automatically; env fallback: S3_ARTIFACT_PRESIGN_SESSION_TOKEN).'
     required: false
-  include-in-summary:
+  summary:
     description: >
-      Append uploaded artifact details (name, size, SHA-256 digest, and artifact-url) to the GitHub Job Summary. Default true. Env fallback: S3_ARTIFACT_INCLUDE_IN_SUMMARY.
-      WARNING: when artifact-url-format is presigned, the signed download URL is written to the GitHub Job Summary, which is publicly visible on public repositories; set to false to omit.
+      GitHub Job Summary mode: auto (default), metadata, with-links, or off. Env fallback: S3_ARTIFACT_SUMMARY.
+      auto writes the summary table and includes presigned download links only in confirmed private or internal repositories (falling back to s3:// in public or unknown repositories).
+      metadata writes the summary table with s3:// URIs only and never renders presigned links.
+      with-links explicitly renders presigned links even in public repositories (WARNING: presigned URLs are bearer tokens publicly visible in public repository Job Summaries).
+      off disables Job Summary output.
     required: false
 
 outputs:
