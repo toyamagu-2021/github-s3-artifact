@@ -350,6 +350,14 @@ When `retention-days` is set (for example `retention-days: 7`), both blob and ma
 
 When `archive: true` (the default), `upload` records POSIX permission bits (`0o777`) in the zip archive, and `download` (as well as `merge`) restores execute bits (`0o111`) on Linux and macOS for entries created on Unix or macOS. Special bits (`setuid`, `setgid`, sticky) are never applied, and Windows-origin zip entries do not alter Unix permissions. On Windows runners, `chmod` is skipped cleanly. When `archive: false`, files are stored as raw S3 objects without zip metadata, so execute bits are not applicable.
 
+## ZIP64 (archives larger than 4 GiB)
+
+`upload` and `merge` write ZIP64 archives when the total uncompressed size is at least 4 GiB (`0xFFFFFFFF` bytes) or the archive has at least 65,535 entries. `download` extracts ZIP64 archives. Smaller artifacts stay in the classic ZIP format.
+
+S3 multipart upload uses an 8 MiB part size and at most 10,000 parts, so a single artifact blob can be up to about 80 GiB (`8 MiB × 10,000`).
+
+A real >4 GiB round-trip test is opt-in (`RUN_ZIP64_LARGE_TEST=1`) and is skipped by default in `npm run test:unit`.
+
 ## Runtime Tuning Environment Variables
 
 Compatible with `@actions/artifact` transfer tuning variables:
