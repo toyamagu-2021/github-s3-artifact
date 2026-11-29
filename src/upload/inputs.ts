@@ -20,6 +20,7 @@ export interface UploadActionInputs {
   readonly archive: boolean
   readonly artifactUrlFormat: 's3' | 'presigned'
   readonly presignExpiresSeconds: number
+  readonly includeInSummary: boolean
   readonly s3: S3BackendConfig
   readonly scope: RunScope
 }
@@ -35,6 +36,29 @@ function getBooleanWithDefault(name: string, defaultValue: boolean): boolean {
     return defaultValue
   }
   return core.getBooleanInput(name, {required: false})
+}
+
+function parseBooleanWithDefault(
+  raw: string | undefined,
+  name: string,
+  defaultValue: boolean
+): boolean {
+  if (raw === undefined) {
+    return defaultValue
+  }
+  const normalized = raw.trim().toLowerCase()
+  if (normalized === '') {
+    return defaultValue
+  }
+  if (normalized === 'true') {
+    return true
+  }
+  if (normalized === 'false') {
+    return false
+  }
+  throw new ArtifactValidationError(
+    `Invalid boolean value for '${name}': '${raw}'. Expected 'true' or 'false'.`
+  )
 }
 
 function parseIntegerInput(
@@ -168,6 +192,14 @@ export function parseUploadInputs(
     presignExpiresSeconds = parsedExpires
   }
 
+  const envIncludeInSummary =
+    env.S3_ARTIFACT_INCLUDE_IN_SUMMARY?.trim() || undefined
+  const includeInSummary = parseBooleanWithDefault(
+    getOptionalInput('include-in-summary') ?? envIncludeInSummary,
+    'include-in-summary',
+    true
+  )
+
   const s3 = parseS3BackendConfig(
     {
       bucket: getOptionalInput('bucket'),
@@ -203,6 +235,7 @@ export function parseUploadInputs(
     archive,
     artifactUrlFormat: formatRaw,
     presignExpiresSeconds,
+    includeInSummary,
     s3,
     scope
   }

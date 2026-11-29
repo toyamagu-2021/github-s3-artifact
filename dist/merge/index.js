@@ -23300,7 +23300,7 @@ var require_dist_cjs8 = __commonJS({
     var { setCredentialFeature: setCredentialFeature2 } = (init_client3(), __toCommonJS(client_exports2));
     var { CredentialsProviderError: CredentialsProviderError2 } = (init_config2(), __toCommonJS(config_exports));
     var { NodeHttpHandler } = require_dist_cjs7();
-    var fs10 = require("node:fs/promises");
+    var fs11 = require("node:fs/promises");
     var { HttpRequest: HttpRequest2 } = (init_protocols(), __toCommonJS(protocols_exports));
     var { sdkStreamMixin: sdkStreamMixin3, parseRfc3339DateTime: parseRfc3339DateTime2 } = (init_serde(), __toCommonJS(serde_exports));
     var ECS_CONTAINER_HOST = "169.254.170.2";
@@ -23424,7 +23424,7 @@ Set AWS_CONTAINER_CREDENTIALS_FULL_URI or AWS_CONTAINER_CREDENTIALS_RELATIVE_URI
       const provider = retryWrapper(async () => {
         const request = createGetRequest(url);
         if (tokenFile) {
-          request.headers.Authorization = validateToken((await fs10.readFile(tokenFile)).toString());
+          request.headers.Authorization = validateToken((await fs11.readFile(tokenFile)).toString());
         } else if (token) {
           request.headers.Authorization = validateToken(token);
         }
@@ -39996,7 +39996,7 @@ var require_pend = __commonJS({
 // node_modules/yauzl/fd-slicer.js
 var require_fd_slicer = __commonJS({
   "node_modules/yauzl/fd-slicer.js"(exports2) {
-    var fs10 = require("fs");
+    var fs11 = require("fs");
     var util3 = require("util");
     var stream = require("stream");
     var Readable10 = stream.Readable;
@@ -40016,7 +40016,7 @@ var require_fd_slicer = __commonJS({
     FdSlicer.prototype.read = function(buffer, offset, length, position, callback) {
       var self2 = this;
       self2.pend.go(function(cb) {
-        fs10.read(self2.fd, buffer, offset, length, position, function(err, bytesRead, buffer2) {
+        fs11.read(self2.fd, buffer, offset, length, position, function(err, bytesRead, buffer2) {
           cb();
           callback(err, bytesRead, buffer2);
         });
@@ -40033,7 +40033,7 @@ var require_fd_slicer = __commonJS({
       self2.refCount -= 1;
       if (self2.refCount < 0) throw new Error("invalid unref");
       if (self2.refCount > 0) return;
-      fs10.close(self2.fd, onCloseDone);
+      fs11.close(self2.fd, onCloseDone);
       function onCloseDone(err) {
         if (err) {
           self2.emit("error", err);
@@ -40065,7 +40065,7 @@ var require_fd_slicer = __commonJS({
       }
       self2.context.pend.go(function(cb) {
         var buffer = Buffer.allocUnsafe(toRead);
-        fs10.read(self2.context.fd, buffer, 0, toRead, self2.pos, function(err, bytesRead) {
+        fs11.read(self2.context.fd, buffer, 0, toRead, self2.pos, function(err, bytesRead) {
           if (err) {
             self2.destroy(err);
           } else if (bytesRead === 0) {
@@ -40425,7 +40425,7 @@ var require_crc32 = __commonJS({
 // node_modules/yauzl/index.js
 var require_yauzl = __commonJS({
   "node_modules/yauzl/index.js"(exports2) {
-    var fs10 = require("fs");
+    var fs11 = require("fs");
     var zlib2 = require("zlib");
     var fd_slicer = require_fd_slicer();
     var util3 = require("util");
@@ -40494,10 +40494,10 @@ var require_yauzl = __commonJS({
       if (options2.validateEntrySizes == null) options2.validateEntrySizes = true;
       if (options2.strictFileNames == null) options2.strictFileNames = false;
       if (callback == null) callback = defaultCallback;
-      fs10.open(path12, "r", function(err, fd) {
+      fs11.open(path12, "r", function(err, fd) {
         if (err) return callback(err);
         fromFd(fd, options2, function(err2, zipfile) {
-          if (err2) fs10.close(fd, defaultCallback);
+          if (err2) fs11.close(fd, defaultCallback);
           callback(err2, zipfile);
         });
       });
@@ -40514,7 +40514,7 @@ var require_yauzl = __commonJS({
       if (options2.validateEntrySizes == null) options2.validateEntrySizes = true;
       if (options2.strictFileNames == null) options2.strictFileNames = false;
       if (callback == null) callback = defaultCallback;
-      fs10.fstat(fd, function(err, stats) {
+      fs11.fstat(fd, function(err, stats) {
         if (err) return callback(err);
         var reader = new fd_slicer.FdSlicer(fd);
         fromRandomAccessReader(reader, stats.size, options2, callback);
@@ -54577,6 +54577,7 @@ var Summary = class {
   }
 };
 var _summary = new Summary();
+var summary = _summary;
 
 // node_modules/@actions/core/lib/platform.js
 var import_os2 = __toESM(require("os"), 1);
@@ -55728,6 +55729,24 @@ function getBooleanWithDefault(name, defaultValue) {
   }
   return getBooleanInput(name, { required: false });
 }
+function parseBooleanWithDefault(raw, name, defaultValue) {
+  if (raw === void 0) {
+    return defaultValue;
+  }
+  const normalized = raw.trim().toLowerCase();
+  if (normalized === "") {
+    return defaultValue;
+  }
+  if (normalized === "true") {
+    return true;
+  }
+  if (normalized === "false") {
+    return false;
+  }
+  throw new ArtifactValidationError(
+    `Invalid boolean value for '${name}': '${raw}'. Expected 'true' or 'false'.`
+  );
+}
 function parseIntegerInput(raw, name, min, max) {
   if (raw === void 0) {
     return void 0;
@@ -55820,6 +55839,12 @@ function parseMergeInputs(env2 = process.env) {
     }
     presignExpiresSeconds = parsedExpires;
   }
+  const envIncludeInSummary = env2.S3_ARTIFACT_INCLUDE_IN_SUMMARY?.trim() || void 0;
+  const includeInSummary = parseBooleanWithDefault(
+    getOptionalInput("include-in-summary") ?? envIncludeInSummary,
+    "include-in-summary",
+    true
+  );
   const s3 = parseS3BackendConfig(
     {
       bucket: getOptionalInput("bucket"),
@@ -55853,6 +55878,7 @@ function parseMergeInputs(env2 = process.env) {
     includeHiddenFiles,
     artifactUrlFormat: formatRaw,
     presignExpiresSeconds,
+    includeInSummary,
     s3,
     scope
   };
@@ -58495,7 +58521,7 @@ minimatch.escape = escape;
 minimatch.unescape = unescape;
 
 // src/merge/run-merge.ts
-var fs9 = __toESM(require("node:fs/promises"), 1);
+var fs10 = __toESM(require("node:fs/promises"), 1);
 var os8 = __toESM(require("node:os"), 1);
 var path11 = __toESM(require("node:path"), 1);
 
@@ -58696,8 +58722,126 @@ async function verifyDigestAndMaterialize(opts) {
   }
 }
 
+// src/shared/summary.ts
+var fs4 = __toESM(require("node:fs/promises"), 1);
+var SIZE_UNITS = ["B", "KiB", "MiB", "GiB", "TiB"];
+function escapeHtml(value) {
+  return value.replace(/[\r\n]+/g, " ").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;").replace(/'/g, "&#39;");
+}
+function formatByteSize(bytes) {
+  if (!Number.isFinite(bytes) || bytes < 0) {
+    return "0 B";
+  }
+  if (bytes < 1024) {
+    return `${bytes} B`;
+  }
+  let scaled = bytes;
+  let unitIndex = 0;
+  while (scaled >= 1024 && unitIndex < SIZE_UNITS.length - 1) {
+    scaled /= 1024;
+    unitIndex += 1;
+  }
+  while (unitIndex < SIZE_UNITS.length - 1 && Number(scaled.toFixed(2)) >= 1024) {
+    scaled /= 1024;
+    unitIndex += 1;
+  }
+  const unit = SIZE_UNITS[unitIndex] ?? "B";
+  return `${scaled.toFixed(2)} ${unit} (${bytes.toLocaleString("en-US")} B)`;
+}
+function formatDuration(totalSeconds) {
+  const clamped = Math.max(0, Math.floor(totalSeconds));
+  if (clamped === 0) {
+    return "0s";
+  }
+  const units = [
+    ["d", 86400],
+    ["h", 3600],
+    ["m", 60],
+    ["s", 1]
+  ];
+  let remaining = clamped;
+  const parts = [];
+  for (const [label, unitSeconds] of units) {
+    if (remaining >= unitSeconds) {
+      const count = Math.floor(remaining / unitSeconds);
+      remaining -= count * unitSeconds;
+      parts.push(`${count}${label}`);
+    }
+  }
+  return parts.join(" ");
+}
+function isSafeHttpUrl(rawUrl) {
+  try {
+    const parsed = new URL(rawUrl);
+    return parsed.protocol === "http:" || parsed.protocol === "https:";
+  } catch {
+    return false;
+  }
+}
+function formatUrlCell(artifactUrl) {
+  switch (artifactUrl.format) {
+    case "s3":
+      return `<code>${escapeHtml(artifactUrl.url)}</code>`;
+    case "presigned": {
+      const expiry = escapeHtml(formatDuration(artifactUrl.expiresInSeconds));
+      if (isSafeHttpUrl(artifactUrl.url)) {
+        return `<a href="${escapeHtml(artifactUrl.url)}">Download</a> (expires in ${expiry})`;
+      }
+      return `<code>${escapeHtml(artifactUrl.url)}</code> (expires in ${expiry})`;
+    }
+    default: {
+      const _exhaustive = artifactUrl;
+      return _exhaustive;
+    }
+  }
+}
+function toArtifactSummaryEntry(opts) {
+  return {
+    name: opts.name,
+    size: opts.size,
+    digestHex: opts.digestHex,
+    artifactUrl: opts.artifactUrlFormat === "presigned" ? {
+      format: "presigned",
+      url: opts.artifactUrl,
+      expiresInSeconds: opts.presignExpiresSeconds
+    } : {
+      format: "s3",
+      url: opts.artifactUrl
+    }
+  };
+}
+async function writeArtifactSummary(entry, env2 = process.env) {
+  const summaryPath = env2.GITHUB_STEP_SUMMARY?.trim();
+  if (!summaryPath) {
+    return;
+  }
+  summary.emptyBuffer();
+  try {
+    summary.addHeading("S3 Artifact", 3).addTable([
+      [
+        { data: "Artifact", header: true },
+        { data: "Size", header: true },
+        { data: "SHA-256 Digest", header: true },
+        { data: "URL", header: true }
+      ],
+      [
+        escapeHtml(entry.name),
+        escapeHtml(formatByteSize(entry.size)),
+        `<code>${escapeHtml(entry.digestHex)}</code>`,
+        formatUrlCell(entry.artifactUrl)
+      ]
+    ]);
+    await fs4.appendFile(summaryPath, summary.stringify(), "utf8");
+  } catch (error3) {
+    const message = error3 instanceof Error ? error3.message : String(error3);
+    warning(`Failed to write artifact job summary: ${message}`);
+  } finally {
+    summary.emptyBuffer();
+  }
+}
+
 // src/upload/run-upload.ts
-var fs8 = __toESM(require("node:fs"), 1);
+var fs9 = __toESM(require("node:fs"), 1);
 var path10 = __toESM(require("node:path"), 1);
 
 // node_modules/archiver/lib/core.js
@@ -58709,12 +58853,12 @@ function isStream(stream, { checkOpen = true } = {}) {
 }
 
 // node_modules/readdir-glob/dist/index.mjs
-var fs4 = __toESM(require("fs"), 1);
+var fs5 = __toESM(require("fs"), 1);
 var import_events = require("events");
 var import_path = require("path");
 function readdir3(dir, strict) {
   return new Promise((resolve$1, reject) => {
-    fs4.readdir(dir, { withFileTypes: true }, (err, files) => {
+    fs5.readdir(dir, { withFileTypes: true }, (err, files) => {
       if (err) switch (err.code) {
         case "ENOTDIR":
           if (strict) reject(err);
@@ -58737,7 +58881,7 @@ function readdir3(dir, strict) {
 }
 function getStat(file, followSymlinks) {
   return new Promise((resolve$1) => {
-    const statFunc = followSymlinks ? fs4.stat : fs4.lstat;
+    const statFunc = followSymlinks ? fs5.stat : fs5.lstat;
     statFunc(file, (err, stats) => {
       if (err) switch (err.code) {
         case "ENOENT":
@@ -61207,7 +61351,7 @@ var ZipArchive = class extends Archiver {
 };
 
 // src/core/archive-zip.ts
-var fs5 = __toESM(require("node:fs/promises"), 1);
+var fs6 = __toESM(require("node:fs/promises"), 1);
 var import_node_stream15 = require("node:stream");
 var ARCHIVE_CHUNK_SIZE = 8 * 1024 * 1024;
 var DEFAULT_COMPRESSION_LEVEL = 6;
@@ -61237,8 +61381,8 @@ async function createZipArchiveStream(entries, compressionLevel = DEFAULT_COMPRE
     let resolvedSource;
     let mode;
     try {
-      resolvedSource = entry.isSymbolicLink ? await fs5.realpath(entry.sourcePath) : entry.sourcePath;
-      const stat6 = await fs5.stat(resolvedSource);
+      resolvedSource = entry.isSymbolicLink ? await fs6.realpath(entry.sourcePath) : entry.sourcePath;
+      const stat6 = await fs6.stat(resolvedSource);
       mode = stat6.mode & 511;
     } catch (err) {
       if (isEnoentError(err)) {
@@ -61304,7 +61448,7 @@ function getMimeType(filePath) {
 }
 
 // node_modules/@actions/glob/lib/internal-globber.js
-var fs6 = __toESM(require("fs"), 1);
+var fs7 = __toESM(require("fs"), 1);
 
 // node_modules/@actions/glob/lib/internal-glob-options-helper.js
 function getOptions(copy) {
@@ -61866,7 +62010,7 @@ var DefaultGlobber = class _DefaultGlobber {
       for (const searchPath of getSearchPaths(patterns)) {
         debug(`Search path '${searchPath}'`);
         try {
-          yield __await(fs6.promises.lstat(searchPath));
+          yield __await(fs7.promises.lstat(searchPath));
         } catch (err) {
           if (err.code === "ENOENT") {
             continue;
@@ -61900,7 +62044,7 @@ var DefaultGlobber = class _DefaultGlobber {
             continue;
           }
           const childLevel = item.level + 1;
-          const childItems = (yield __await(fs6.promises.readdir(item.path))).map((x) => new SearchState(path8.join(item.path, x), childLevel));
+          const childItems = (yield __await(fs7.promises.readdir(item.path))).map((x) => new SearchState(path8.join(item.path, x), childLevel));
           stack.push(...childItems.reverse());
         } else if (match3 & MatchKind.File) {
           yield yield __await(item.path);
@@ -61935,7 +62079,7 @@ var DefaultGlobber = class _DefaultGlobber {
       let stats;
       if (options2.followSymbolicLinks) {
         try {
-          stats = yield fs6.promises.stat(item.path);
+          stats = yield fs7.promises.stat(item.path);
         } catch (err) {
           if (err.code === "ENOENT") {
             if (options2.omitBrokenSymbolicLinks) {
@@ -61947,10 +62091,10 @@ var DefaultGlobber = class _DefaultGlobber {
           throw err;
         }
       } else {
-        stats = yield fs6.promises.lstat(item.path);
+        stats = yield fs7.promises.lstat(item.path);
       }
       if (stats.isDirectory() && options2.followSymbolicLinks) {
-        const realPath = yield fs6.promises.realpath(item.path);
+        const realPath = yield fs7.promises.realpath(item.path);
         while (traversalChain.length >= item.level) {
           traversalChain.pop();
         }
@@ -62000,7 +62144,7 @@ function create(patterns, options2) {
 }
 
 // src/core/search.ts
-var fs7 = __toESM(require("node:fs/promises"), 1);
+var fs8 = __toESM(require("node:fs/promises"), 1);
 var path9 = __toESM(require("node:path"), 1);
 function getMultiPathLCA(searchPaths, pathApi = path9) {
   if (searchPaths.length === 0) {
@@ -62051,7 +62195,7 @@ async function findFilesToUpload(searchPath, includeHiddenFiles = false) {
   for (const candidate of rawResults) {
     let stats;
     try {
-      stats = await fs7.stat(candidate);
+      stats = await fs8.stat(candidate);
     } catch {
       continue;
     }
@@ -62089,7 +62233,7 @@ async function findFilesToUpload(searchPath, includeHiddenFiles = false) {
 }
 async function buildZipSpecificationAsync(filesToUpload, rootDirectory) {
   const resolvedRoot = path9.resolve(path9.normalize(rootDirectory));
-  const rootStats = await fs7.stat(resolvedRoot).catch(() => null);
+  const rootStats = await fs8.stat(resolvedRoot).catch(() => null);
   if (!rootStats || !rootStats.isDirectory()) {
     throw new ArtifactValidationError(
       `Invalid artifact rootDirectory: '${resolvedRoot}' is not an existing directory.`
@@ -62098,7 +62242,7 @@ async function buildZipSpecificationAsync(filesToUpload, rootDirectory) {
   const entries = [];
   for (const file of filesToUpload) {
     const resolvedFile = path9.resolve(path9.normalize(file));
-    const lstat5 = await fs7.lstat(resolvedFile);
+    const lstat5 = await fs8.lstat(resolvedFile);
     if (lstat5.isDirectory()) {
       continue;
     }
@@ -62181,7 +62325,7 @@ async function runUpload(inputs, deps) {
   const rawFileName = inputs.archive ? `${artifactName}.zip` : path10.basename(firstFile);
   const contentType = inputs.archive ? "application/zip" : getMimeType(rawFileName);
   const artifactId = generateArtifactId(now());
-  const uploadStream = inputs.archive ? await createZipArchiveStream(zipSpecification, inputs.compressionLevel) : fs8.createReadStream(firstFile);
+  const uploadStream = inputs.archive ? await createZipArchiveStream(zipSpecification, inputs.compressionLevel) : fs9.createReadStream(firstFile);
   const blobResult = await deps.store.putBlobStream({
     scope: inputs.scope,
     id: artifactId,
@@ -62231,6 +62375,18 @@ async function runUpload(inputs, deps) {
   setOutput("artifact-id", artifactId);
   setOutput("artifact-digest", hexDigest);
   setOutput("artifact-url", artifactUrl);
+  const uploaded = {
+    name: artifactName,
+    size: blobResult.size,
+    digestHex: hexDigest,
+    artifactUrl,
+    artifactUrlFormat: inputs.artifactUrlFormat,
+    presignExpiresSeconds: inputs.presignExpiresSeconds
+  };
+  if (inputs.includeInSummary) {
+    await writeArtifactSummary(toArtifactSummaryEntry(uploaded), deps.env);
+  }
+  return uploaded;
 }
 
 // src/merge/run-merge.ts
@@ -62259,13 +62415,13 @@ async function runMerge(inputs, deps) {
   for (const artifact of sources) {
     info(`- ${artifact.name} (ID: ${artifact.id}, Size: ${artifact.size})`);
   }
-  const tmpDir = await fs9.mkdtemp(path11.join(os8.tmpdir(), "merge-artifact-"));
+  const tmpDir = await fs10.mkdtemp(path11.join(os8.tmpdir(), "merge-artifact-"));
   try {
     const mismatches = await extractSources(sources, inputs, deps.store, tmpDir);
     if (mismatches.length > 0) {
       throw new DigestMismatchError(mismatches);
     }
-    await runUpload(
+    const uploaded = await runUpload(
       {
         artifactNameRaw: mergedName,
         searchPath: tmpDir,
@@ -62277,10 +62433,11 @@ async function runMerge(inputs, deps) {
         archive: true,
         artifactUrlFormat: inputs.artifactUrlFormat,
         presignExpiresSeconds: inputs.presignExpiresSeconds,
+        includeInSummary: false,
         s3: inputs.s3,
         scope: inputs.scope
       },
-      { store: deps.store, now: deps.now }
+      { store: deps.store, now: deps.now, env: deps.env }
     );
     info(
       `The ${sources.length} artifact(s) have been successfully merged!`
@@ -62296,8 +62453,14 @@ async function runMerge(inputs, deps) {
       }
       info(`The ${deleted} artifact(s) have been deleted`);
     }
+    if (inputs.includeInSummary && uploaded) {
+      await writeArtifactSummary(
+        toArtifactSummaryEntry(uploaded),
+        deps.env
+      );
+    }
   } finally {
-    await fs9.rm(tmpDir, { recursive: true, force: true }).catch((error3) => {
+    await fs10.rm(tmpDir, { recursive: true, force: true }).catch((error3) => {
       warning(
         `Unable to remove temporary directory: ${error3 instanceof Error ? error3.message : String(error3)}`
       );
@@ -62341,7 +62504,7 @@ async function runMergeAction(opts = {}) {
     const env2 = opts.env ?? process.env;
     const inputs = parseMergeInputs(env2);
     const store = opts.createStore ? opts.createStore(inputs.s3) : new S3ArtifactStore(inputs.s3, { env: env2, now: opts.now });
-    await runMerge(inputs, { store, now: opts.now });
+    await runMerge(inputs, { store, now: opts.now, env: env2 });
   } catch (error3) {
     setFailed(error3 instanceof Error ? error3.message : String(error3));
   }

@@ -78,6 +78,7 @@ export async function runActionBoundary(opts: {
         delete process.env[key]
       }
     }
+    delete process.env.GITHUB_STEP_SUMMARY
 
     process.env.GITHUB_OUTPUT = outputFile
     process.env.GITHUB_REPOSITORY = 'octo/repo'
