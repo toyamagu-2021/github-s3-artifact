@@ -1,5 +1,5 @@
 name: 'GitHub S3 Artifact'
-description: 'Drop-in replacement for actions/upload-artifact and download-artifact, storing artifacts on AWS S3 or S3-compatible object storage. Choose upload, download, or merge with the action input.'
+description: 'Drop-in replacement for upload-artifact and download-artifact on AWS S3 or S3-compatible storage.'
 branding:
   icon: package
   color: blue
