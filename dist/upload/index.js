@@ -59643,7 +59643,8 @@ async function createZipArchiveStream(entries, compressionLevel = DEFAULT_COMPRE
       warning(`ENOENT warning during zip creation: ${err.message}`);
       return;
     }
-    warning(`Warning during zip creation (${err.code}): ${err.message}`);
+    archive.abort();
+    output.destroy(err);
   });
   archive.on("error", (err) => {
     output.destroy(err);

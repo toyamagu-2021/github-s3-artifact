@@ -95,7 +95,9 @@ export async function createZipArchiveStream(
       core.warning(`ENOENT warning during zip creation: ${err.message}`)
       return
     }
-    core.warning(`Warning during zip creation (${err.code}): ${err.message}`)
+    // archiver emits warning for every lstat failure; only ENOENT is skippable.
+    archive.abort()
+    output.destroy(err)
   })
 
   archive.on('error', (err: ArchiverError) => {
