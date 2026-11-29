@@ -5,6 +5,7 @@ import * as path from 'node:path'
 import {runActionBoundary} from '../helpers/action-harness.js'
 import {runDownloadAction} from '../../src/download/action.js'
 import {runMergeAction} from '../../src/merge/action.js'
+import {ArtifactValidationError} from '../../src/shared/errors.js'
 import {
   detectRepositoryVisibility,
   escapeHtml,
@@ -212,7 +213,6 @@ describe('job summary output', () => {
     expect(pubRes.stdout).toContain('repository is public')
     expect(pubRes.stdout).toContain('summary: with-links')
 
-    // Public via boolean fallback (private: false)
     await fs.writeFile(summaryFile, '', 'utf8')
     const publicBoolEvent = await writeEventFile('event-public-bool.json', {
       repository: {private: false}
@@ -234,7 +234,6 @@ describe('job summary output', () => {
     expect(pubBoolSummary).toContain('<code>s3://summary-bucket/')
     expect(pubBoolSummary).toContain('repository is public')
 
-    // Unknown visibility: missing GITHUB_EVENT_PATH
     await fs.writeFile(summaryFile, '', 'utf8')
     const unknownRes = await runActionBoundary({
       cwd: workspace,
@@ -256,7 +255,6 @@ describe('job summary output', () => {
     expect(unknownRes.stdout).toContain('repository visibility is unknown')
     expect(unknownRes.stdout).toContain('summary: with-links')
 
-    // Unknown visibility: malformed JSON in GITHUB_EVENT_PATH
     await fs.writeFile(summaryFile, '', 'utf8')
     const badJsonEvent = await writeEventFile('event-bad.json', '{not valid json')
     const badJsonRes = await runActionBoundary({
@@ -334,7 +332,6 @@ describe('job summary output', () => {
     )
     expect(summary).not.toContain('omitted')
 
-    // with-links + s3 format renders s3:// URI
     await fs.writeFile(summaryFile, '', 'utf8')
     const s3Res = await runActionBoundary({
       cwd: workspace,
@@ -373,7 +370,6 @@ describe('job summary output', () => {
     expect(upB.exitCode).toBe(0)
     expect(await fs.readFile(summaryFile, 'utf8')).toBe('')
 
-    // Private repo + auto -> presigned link
     const privateEvent = await writeEventFile('event-merge-private.json', {
       repository: {visibility: 'private'}
     })
@@ -398,7 +394,6 @@ describe('job summary output', () => {
       `<a href="${escapeHtml(url)}">Download</a> (expires in 5m)`
     )
 
-    // Public repo + auto -> s3:// URI + omission note, while output stays presigned
     await fs.writeFile(summaryFile, '', 'utf8')
     const publicEvent = await writeEventFile('event-merge-public.json', {
       repository: {visibility: 'public'}
@@ -471,7 +466,6 @@ describe('job summary output', () => {
     expect(mergeInputOff.exitCode).toBe(0)
     expect(await fs.readFile(summaryFile, 'utf8')).toBe('')
 
-    // Input overrides S3_ARTIFACT_SUMMARY env (with case-insensitive trimmed input)
     const inputOverridesEnv = await runActionBoundary({
       cwd: workspace,
       env: baseEnv({
@@ -496,6 +490,7 @@ describe('job summary output', () => {
     await fs.writeFile(path.join(workspace, 'a.txt'), 'alpha')
 
     for (const invalid of ['true', 'false', 'yes', 'full']) {
+      expect(() => parseSummaryMode(invalid)).toThrow(ArtifactValidationError)
       expect(() => parseSummaryMode(invalid)).toThrow(/auto, metadata, with-links, off/)
     }
 

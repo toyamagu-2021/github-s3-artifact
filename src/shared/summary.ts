@@ -195,48 +195,42 @@ async function resolveRenderedUrl(
   mode: Exclude<SummaryMode, 'off'>,
   env: NodeJS.ProcessEnv
 ): Promise<RenderedUrlCell> {
-  switch (artifactUrl.format) {
-    case 's3':
+  if (artifactUrl.format === 's3') {
+    return {urlCellHtml: formatS3UriCell(artifactUrl.s3Uri)}
+  }
+
+  switch (mode) {
+    case 'metadata':
       return {urlCellHtml: formatS3UriCell(artifactUrl.s3Uri)}
-    case 'presigned': {
-      switch (mode) {
-        case 'metadata':
-          return {urlCellHtml: formatS3UriCell(artifactUrl.s3Uri)}
-        case 'with-links':
-          return {
-            urlCellHtml: formatPresignedUrlCell(
-              artifactUrl.presignedUrl,
-              artifactUrl.expiresInSeconds
-            )
-          }
-        case 'auto': {
-          const visibility = await detectRepositoryVisibility(env)
-          if (visibility === 'private') {
-            return {
-              urlCellHtml: formatPresignedUrlCell(
-                artifactUrl.presignedUrl,
-                artifactUrl.expiresInSeconds
-              )
-            }
-          }
-          const reason =
-            visibility === 'public'
-              ? 'repository is public'
-              : 'repository visibility is unknown'
-          return {
-            urlCellHtml: formatS3UriCell(artifactUrl.s3Uri),
-            noteHtml: `<p><em>Presigned download link omitted because ${escapeHtml(reason)}. Set <code>summary: with-links</code> to include it.</em></p>`,
-            infoMessage: `Presigned download link omitted from Job Summary because ${reason}. Set 'summary: with-links' to include presigned links in the Job Summary.`
-          }
+    case 'with-links':
+      return {
+        urlCellHtml: formatPresignedUrlCell(
+          artifactUrl.presignedUrl,
+          artifactUrl.expiresInSeconds
+        )
+      }
+    case 'auto': {
+      const visibility = await detectRepositoryVisibility(env)
+      if (visibility === 'private') {
+        return {
+          urlCellHtml: formatPresignedUrlCell(
+            artifactUrl.presignedUrl,
+            artifactUrl.expiresInSeconds
+          )
         }
-        default: {
-          const _exhaustive: never = mode
-          return _exhaustive
-        }
+      }
+      const reason =
+        visibility === 'public'
+          ? 'repository is public'
+          : 'repository visibility is unknown'
+      return {
+        urlCellHtml: formatS3UriCell(artifactUrl.s3Uri),
+        noteHtml: `<p><em>Presigned download link omitted because ${escapeHtml(reason)}. Set <code>summary: with-links</code> to include it.</em></p>`,
+        infoMessage: `Presigned download link omitted from Job Summary because ${reason}. Set 'summary: with-links' to include presigned links in the Job Summary.`
       }
     }
     default: {
-      const _exhaustive: never = artifactUrl
+      const _exhaustive: never = mode
       return _exhaustive
     }
   }
