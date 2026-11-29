@@ -17,6 +17,7 @@ const PARALLEL_DOWNLOADS = 5
 export interface MergeDeps {
   readonly store: ArtifactStore
   readonly now?: () => number
+  readonly env?: NodeJS.ProcessEnv
 }
 
 function chunkArray<T>(items: readonly T[], size: number): T[][] {
@@ -69,10 +70,11 @@ export async function runMerge(
         archive: true,
         artifactUrlFormat: inputs.artifactUrlFormat,
         presignExpiresSeconds: inputs.presignExpiresSeconds,
+        includeInSummary: inputs.includeInSummary,
         s3: inputs.s3,
         scope: inputs.scope
       },
-      {store: deps.store, now: deps.now}
+      {store: deps.store, now: deps.now, env: deps.env}
     )
 
     core.info(

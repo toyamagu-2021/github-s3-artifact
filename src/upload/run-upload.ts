@@ -9,6 +9,7 @@ import {
   ArtifactValidationError
 } from '../shared/errors.js'
 import {generateArtifactId} from '../shared/ids.js'
+import {writeArtifactSummary} from '../shared/summary.js'
 import {
   type ArtifactManifestV1,
   type WriteGuard,
@@ -23,6 +24,7 @@ const MS_PER_DAY = 24 * 60 * 60 * 1000
 export interface UploadDeps {
   readonly store: ArtifactStore
   readonly now?: () => number
+  readonly env?: NodeJS.ProcessEnv
 }
 
 export async function runUpload(
@@ -160,4 +162,26 @@ export async function runUpload(
   core.setOutput('artifact-id', artifactId)
   core.setOutput('artifact-digest', hexDigest)
   core.setOutput('artifact-url', artifactUrl)
+
+  if (inputs.includeInSummary) {
+    await writeArtifactSummary(
+      {
+        name: artifactName,
+        size: blobResult.size,
+        digestHex: hexDigest,
+        artifactUrl:
+          inputs.artifactUrlFormat === 'presigned'
+            ? {
+                format: 'presigned',
+                url: artifactUrl,
+                expiresInSeconds: inputs.presignExpiresSeconds
+              }
+            : {
+                format: 's3',
+                url: artifactUrl
+              }
+      },
+      deps.env
+    )
+  }
 }
