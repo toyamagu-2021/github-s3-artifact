@@ -192,6 +192,27 @@ Restrict the dedicated signing principal's IAM policy to `s3:GetObject` only:
     presign-secret-access-key: ${{ secrets.S3_PRESIGN_SECRET_ACCESS_KEY }}
 ```
 
+## Job Summary
+
+After a successful `upload` or `merge`, the action appends a table to the GitHub Actions Job Summary (`GITHUB_STEP_SUMMARY`) with the artifact name, size, SHA-256 digest, and `artifact-url`:
+
+- When `artifact-url-format` is `s3` (default), the URL column shows the inline `s3://<bucket>/<blobKey>` URI.
+- When `artifact-url-format` is `presigned`, the URL column shows a clickable **Download** link along with its expiration duration.
+- When `GITHUB_STEP_SUMMARY` is unset (for example during local runs) or `upload` exits early with zero matched files (`if-no-files-found: warn` or `ignore`), no summary is written. `download` does not write to the Job Summary.
+
+To disable Job Summary output for a step or workflow, set `include-in-summary: false` (or `S3_ARTIFACT_INCLUDE_IN_SUMMARY: 'false'`):
+
+```yaml
+- uses: toyamagu-2021/github-s3-artifact/upload@v0
+  with:
+    name: build-dist
+    path: dist/**
+    include-in-summary: false
+```
+
+> [!WARNING]
+> **Presigned URLs in Job Summaries are publicly accessible on public repositories.** A presigned S3 URL acts as a bearer token that grants unauthenticated download access to anyone who has the URL until it expires. Because GitHub Actions Job Summaries are publicly visible on public repositories, combining `artifact-url-format: presigned` with `include-in-summary: true` exposes that download link to anyone who can view the workflow run. Set `include-in-summary: false` (or `S3_ARTIFACT_INCLUDE_IN_SUMMARY: 'false'`) or keep `artifact-url-format: s3` unless public download access is intended.
+
 ## S3-Compatible Provider Examples
 
 ### Cloudflare R2
@@ -271,11 +292,12 @@ When `retention-days` is set (for example `retention-days: 7`), both blob and ma
 | `access-key-id` | *(AWS env / OIDC)* | Explicit AWS access key ID |
 | `secret-access-key` | *(AWS env / OIDC)* | Explicit AWS secret access key (masked in logs) |
 | `session-token` | *(AWS env / OIDC)* | Explicit AWS session token (masked in logs) |
-| `artifact-url-format` | `$S3_ARTIFACT_URL_FORMAT` (`'s3'`) | `s3` emits `s3://<bucket>/<blobKey>`; `presigned` emits a signed `GetObject` URL |
+| `artifact-url-format` | `$S3_ARTIFACT_URL_FORMAT` (`'s3'`) | `s3` emits `s3://<bucket>/<blobKey>`; `presigned` emits a signed `GetObject` URL (**WARNING:** bearer token granting unauthenticated download until expiry; avoid exposing in public repos/logs unless intended) |
 | `presign-expires-seconds` | `$S3_ARTIFACT_PRESIGN_EXPIRES_SECONDS` (`'3600'`) | Lifetime of a presigned `artifact-url` in seconds (`1`–`604800`) |
 | `presign-access-key-id` | `$S3_ARTIFACT_PRESIGN_ACCESS_KEY_ID` | Optional AWS access key ID used only to sign presigned URLs (store as a variable, not a GitHub Secret) |
 | `presign-secret-access-key` | `$S3_ARTIFACT_PRESIGN_SECRET_ACCESS_KEY` | Optional AWS secret access key used only to sign presigned URLs (masked in logs) |
 | `presign-session-token` | `$S3_ARTIFACT_PRESIGN_SESSION_TOKEN` | Optional AWS session token used only to sign presigned URLs (masked in logs) |
+| `include-in-summary` | `$S3_ARTIFACT_INCLUDE_IN_SUMMARY` (`'true'`) | Append artifact details to the GitHub Job Summary (**WARNING:** exposes presigned download links publicly on public repositories when `artifact-url-format: presigned`; set to `'false'` to omit) |
 
 | Output | Description |
 |---|---|
@@ -314,6 +336,7 @@ When `retention-days` is set (for example `retention-days: 7`), both blob and ma
 | `compression-level` | `'6'` | Zlib level `0`–`9` |
 | `delete-merged` | `'false'` | Delete source manifests first and blobs best-effort after the merged artifact commits |
 | `include-hidden-files` | `'false'` | Include dotfiles and dot-directories in the merged archive |
+| `include-in-summary` | `$S3_ARTIFACT_INCLUDE_IN_SUMMARY` (`'true'`) | Append merged artifact details to the GitHub Job Summary (**WARNING:** exposes presigned download links publicly on public repositories when `artifact-url-format: presigned`; set to `'false'` to omit) |
 | `artifact-url-format`, `presign-expires-seconds`, `presign-access-key-id`, `presign-secret-access-key`, `presign-session-token` | *(same env fallbacks as `upload`)* | Presigned `artifact-url` and dedicated signing credential controls |
 | `bucket`, `key-prefix`, `region`, `endpoint`, `force-path-style`, `access-key-id`, `secret-access-key`, `session-token` | *(same env fallbacks as `upload`)* | S3 connection overrides |
 

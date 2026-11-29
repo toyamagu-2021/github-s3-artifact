@@ -23300,7 +23300,7 @@ var require_dist_cjs8 = __commonJS({
     var { setCredentialFeature: setCredentialFeature2 } = (init_client3(), __toCommonJS(client_exports2));
     var { CredentialsProviderError: CredentialsProviderError2 } = (init_config2(), __toCommonJS(config_exports));
     var { NodeHttpHandler } = require_dist_cjs7();
-    var fs8 = require("node:fs/promises");
+    var fs9 = require("node:fs/promises");
     var { HttpRequest: HttpRequest2 } = (init_protocols(), __toCommonJS(protocols_exports));
     var { sdkStreamMixin: sdkStreamMixin3, parseRfc3339DateTime: parseRfc3339DateTime2 } = (init_serde(), __toCommonJS(serde_exports));
     var ECS_CONTAINER_HOST = "169.254.170.2";
@@ -23424,7 +23424,7 @@ Set AWS_CONTAINER_CREDENTIALS_FULL_URI or AWS_CONTAINER_CREDENTIALS_RELATIVE_URI
       const provider = retryWrapper(async () => {
         const request = createGetRequest(url);
         if (tokenFile) {
-          request.headers.Authorization = validateToken((await fs8.readFile(tokenFile)).toString());
+          request.headers.Authorization = validateToken((await fs9.readFile(tokenFile)).toString());
         } else if (token) {
           request.headers.Authorization = validateToken(token);
         }
@@ -53234,6 +53234,7 @@ var Summary = class {
   }
 };
 var _summary = new Summary();
+var summary = _summary;
 
 // node_modules/@actions/core/lib/platform.js
 var import_os2 = __toESM(require("os"), 1);
@@ -54278,6 +54279,24 @@ function getBooleanWithDefault(name, defaultValue) {
   }
   return getBooleanInput(name, { required: false });
 }
+function parseBooleanWithDefault(raw, name, defaultValue) {
+  if (raw === void 0) {
+    return defaultValue;
+  }
+  const normalized = raw.trim().toLowerCase();
+  if (normalized === "") {
+    return defaultValue;
+  }
+  if (normalized === "true") {
+    return true;
+  }
+  if (normalized === "false") {
+    return false;
+  }
+  throw new ArtifactValidationError(
+    `Invalid boolean value for '${name}': '${raw}'. Expected 'true' or 'false'.`
+  );
+}
 function parseIntegerInput(raw, name, min, max) {
   if (raw === void 0) {
     return void 0;
@@ -54376,6 +54395,12 @@ function parseUploadInputs(env2 = process.env) {
     }
     presignExpiresSeconds = parsedExpires;
   }
+  const envIncludeInSummary = env2.S3_ARTIFACT_INCLUDE_IN_SUMMARY?.trim() || void 0;
+  const includeInSummary = parseBooleanWithDefault(
+    getOptionalInput("include-in-summary") ?? envIncludeInSummary,
+    "include-in-summary",
+    true
+  );
   const s3 = parseS3BackendConfig(
     {
       bucket: getOptionalInput("bucket"),
@@ -54409,13 +54434,14 @@ function parseUploadInputs(env2 = process.env) {
     archive,
     artifactUrlFormat: formatRaw,
     presignExpiresSeconds,
+    includeInSummary,
     s3,
     scope
   };
 }
 
 // src/upload/run-upload.ts
-var fs7 = __toESM(require("node:fs"), 1);
+var fs8 = __toESM(require("node:fs"), 1);
 var path8 = __toESM(require("node:path"), 1);
 
 // node_modules/archiver/lib/core.js
@@ -60487,6 +60513,113 @@ function generateArtifactId(nowMs = Date.now()) {
   return parseArtifactId(String(unique));
 }
 
+// src/shared/summary.ts
+var fs7 = __toESM(require("node:fs/promises"), 1);
+var SIZE_UNITS = ["B", "KiB", "MiB", "GiB", "TiB"];
+function escapeHtml(value) {
+  return value.replace(/[\r\n]+/g, " ").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;").replace(/'/g, "&#39;");
+}
+function formatByteSize(bytes) {
+  if (!Number.isFinite(bytes) || bytes < 0) {
+    return "0 B";
+  }
+  if (bytes < 1024) {
+    return `${bytes} B`;
+  }
+  let scaled = bytes;
+  let unitIndex = 0;
+  while (scaled >= 1024 && unitIndex < SIZE_UNITS.length - 1) {
+    scaled /= 1024;
+    unitIndex += 1;
+  }
+  const unit = SIZE_UNITS[unitIndex] ?? "B";
+  return `${scaled.toFixed(2)} ${unit} (${bytes.toLocaleString("en-US")} B)`;
+}
+function formatDuration(totalSeconds) {
+  const clamped = Math.max(0, Math.floor(totalSeconds));
+  if (clamped === 0) {
+    return "0s";
+  }
+  const units = [
+    ["d", 86400],
+    ["h", 3600],
+    ["m", 60],
+    ["s", 1]
+  ];
+  let remaining = clamped;
+  const parts = [];
+  for (const [label, unitSeconds] of units) {
+    if (remaining >= unitSeconds) {
+      const count = Math.floor(remaining / unitSeconds);
+      remaining -= count * unitSeconds;
+      parts.push(`${count}${label}`);
+    }
+  }
+  return parts.join(" ");
+}
+function isSafeHttpUrl(rawUrl) {
+  try {
+    const parsed = new URL(rawUrl);
+    return parsed.protocol === "http:" || parsed.protocol === "https:";
+  } catch {
+    return false;
+  }
+}
+function formatUrlCell(artifactUrl) {
+  switch (artifactUrl.format) {
+    case "s3":
+      return `<code>${escapeHtml(artifactUrl.url)}</code>`;
+    case "presigned": {
+      const expiry = escapeHtml(formatDuration(artifactUrl.expiresInSeconds));
+      if (isSafeHttpUrl(artifactUrl.url)) {
+        return `<a href="${escapeHtml(artifactUrl.url)}">Download</a> (expires in ${expiry})`;
+      }
+      return `<code>${escapeHtml(artifactUrl.url)}</code> (expires in ${expiry})`;
+    }
+    default: {
+      const _exhaustive = artifactUrl;
+      return _exhaustive;
+    }
+  }
+}
+function resetStaleSummaryFilePathCache(targetPath) {
+  const summaryObj = summary;
+  if ("_filePath" in summaryObj && Reflect.get(summaryObj, "_filePath") !== targetPath) {
+    Reflect.set(summaryObj, "_filePath", void 0);
+  }
+}
+async function writeArtifactSummary(entry, env2 = process.env) {
+  const summaryPath = env2.GITHUB_STEP_SUMMARY?.trim();
+  if (!summaryPath) {
+    return;
+  }
+  summary.emptyBuffer();
+  try {
+    summary.addHeading("S3 Artifact", 3).addTable([
+      [
+        { data: "Artifact", header: true },
+        { data: "Size", header: true },
+        { data: "SHA-256 Digest", header: true },
+        { data: "URL", header: true }
+      ],
+      [
+        escapeHtml(entry.name),
+        escapeHtml(formatByteSize(entry.size)),
+        `<code>${escapeHtml(entry.digestHex)}</code>`,
+        formatUrlCell(entry.artifactUrl)
+      ]
+    ]);
+    if (process.env.GITHUB_STEP_SUMMARY === summaryPath) {
+      resetStaleSummaryFilePathCache(summaryPath);
+      await summary.write();
+    } else {
+      await fs7.appendFile(summaryPath, summary.stringify(), "utf8");
+    }
+  } finally {
+    summary.emptyBuffer();
+  }
+}
+
 // src/upload/run-upload.ts
 var MS_PER_DAY = 24 * 60 * 60 * 1e3;
 async function runUpload(inputs, deps) {
@@ -60537,7 +60670,7 @@ async function runUpload(inputs, deps) {
   const rawFileName = inputs.archive ? `${artifactName}.zip` : path8.basename(firstFile);
   const contentType = inputs.archive ? "application/zip" : getMimeType(rawFileName);
   const artifactId = generateArtifactId(now());
-  const uploadStream = inputs.archive ? await createZipArchiveStream(zipSpecification, inputs.compressionLevel) : fs7.createReadStream(firstFile);
+  const uploadStream = inputs.archive ? await createZipArchiveStream(zipSpecification, inputs.compressionLevel) : fs8.createReadStream(firstFile);
   const blobResult = await deps.store.putBlobStream({
     scope: inputs.scope,
     id: artifactId,
@@ -60587,6 +60720,24 @@ async function runUpload(inputs, deps) {
   setOutput("artifact-id", artifactId);
   setOutput("artifact-digest", hexDigest);
   setOutput("artifact-url", artifactUrl);
+  if (inputs.includeInSummary) {
+    await writeArtifactSummary(
+      {
+        name: artifactName,
+        size: blobResult.size,
+        digestHex: hexDigest,
+        artifactUrl: inputs.artifactUrlFormat === "presigned" ? {
+          format: "presigned",
+          url: artifactUrl,
+          expiresInSeconds: inputs.presignExpiresSeconds
+        } : {
+          format: "s3",
+          url: artifactUrl
+        }
+      },
+      deps.env
+    );
+  }
 }
 
 // src/upload/action.ts
@@ -60595,7 +60746,7 @@ async function runUploadAction(opts = {}) {
     const env2 = opts.env ?? process.env;
     const inputs = parseUploadInputs(env2);
     const store = opts.createStore ? opts.createStore(inputs.s3) : new S3ArtifactStore(inputs.s3, { env: env2, now: opts.now });
-    await runUpload(inputs, { store, now: opts.now });
+    await runUpload(inputs, { store, now: opts.now, env: env2 });
   } catch (error3) {
     setFailed(error3 instanceof Error ? error3.message : String(error3));
   }

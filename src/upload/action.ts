@@ -20,7 +20,7 @@ export async function runUploadAction(
     const store = opts.createStore
       ? opts.createStore(inputs.s3)
       : new S3ArtifactStore(inputs.s3, {env, now: opts.now})
-    await runUpload(inputs, {store, now: opts.now})
+    await runUpload(inputs, {store, now: opts.now, env})
   } catch (error) {
     core.setFailed(error instanceof Error ? error.message : String(error))
   }
