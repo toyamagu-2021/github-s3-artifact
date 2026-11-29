@@ -4,6 +4,28 @@ Drop-in replacement for `actions/upload-artifact@v7` and `actions/download-artif
 
 Subdirectory actions are `upload/`, `download/`, and `merge/`. Upload writes no temporary zip on disk. Download checks Zip-Slip and SHA-256. `merge/` combines artifacts from the same run, matching `actions/upload-artifact/merge`.
 
+## GitHub Marketplace
+
+The Marketplace listing uses the repository-root action. Select the operation with the required `action` input (`upload`, `download`, or `merge`). Existing subdirectory references (`toyamagu-2021/github-s3-artifact/upload@v0`, `.../download@v0`, and `.../merge@v0`) stay supported and remain the drop-in form in the examples below.
+
+```yaml
+- uses: toyamagu-2021/github-s3-artifact@v0
+  with:
+    action: upload
+    name: build-dist
+    path: dist/**
+```
+
+`with:` inputs and outputs match the corresponding subdirectory action. `path` is required when `action` is `upload`. Inputs that do not apply to the chosen `action` are ignored.
+
+### Publishing a release to the Marketplace
+
+This repository does not publish automatically. When you are ready:
+
+1. Accept the [GitHub Marketplace Developer Agreement](https://docs.github.com/en/actions/how-tos/create-and-publish-actions/publish-in-github-marketplace) on the account that owns the repository (the checkbox is disabled until that is done).
+2. Create a GitHub Release and check **Publish this Action to the GitHub Marketplace**.
+3. Choose a primary category (and optionally a secondary category). Two-factor authentication is required to publish.
+
 ## Quick Migration from GitHub Artifacts
 
 Configure S3 connection settings once in workflow `env:`, authenticate via AWS OIDC (`aws-actions/configure-aws-credentials`), and swap the `uses:` references while keeping existing `with:` inputs intact.
