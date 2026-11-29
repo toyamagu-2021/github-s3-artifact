@@ -60,6 +60,15 @@ inputs:
   presign-expires-seconds:
     description: 'Lifetime of a presigned artifact-url, from 1 to 604800 seconds. Default 3600. Env fallback: S3_ARTIFACT_PRESIGN_EXPIRES_SECONDS.'
     required: false
+  presign-access-key-id:
+    description: 'Optional AWS access key ID used only to sign presigned artifact-url (env fallback: S3_ARTIFACT_PRESIGN_ACCESS_KEY_ID). Do not store as a GitHub Secret.'
+    required: false
+  presign-secret-access-key:
+    description: 'Optional AWS secret access key used only to sign presigned artifact-url (masked automatically; env fallback: S3_ARTIFACT_PRESIGN_SECRET_ACCESS_KEY).'
+    required: false
+  presign-session-token:
+    description: 'Optional AWS session token used only to sign presigned artifact-url (masked automatically; env fallback: S3_ARTIFACT_PRESIGN_SESSION_TOKEN).'
+    required: false
 
 outputs:
   artifact-id:

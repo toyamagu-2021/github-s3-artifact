@@ -13,17 +13,20 @@ export interface RunScope {
   readonly runAttempt: number
 }
 
+export interface S3Credentials {
+  readonly accessKeyId: string
+  readonly secretAccessKey: string
+  readonly sessionToken?: string
+}
+
 export interface S3BackendConfig {
   readonly bucket: BucketName
   readonly keyPrefix: string
   readonly region: string
   readonly endpoint?: string
   readonly forcePathStyle: boolean
-  readonly credentials?: {
-    readonly accessKeyId: string
-    readonly secretAccessKey: string
-    readonly sessionToken?: string
-  }
+  readonly credentials?: S3Credentials
+  readonly presignCredentials?: S3Credentials
 }
 
 export interface ArtifactManifestV1 {

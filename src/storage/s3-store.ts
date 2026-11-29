@@ -137,6 +137,7 @@ function toNodeReadable(body: unknown): NodeJS.ReadableStream {
 
 export class S3ArtifactStore implements ArtifactStore {
   private readonly client: S3Client
+  private readonly presignClient: S3Client
   private readonly warn: (message: string) => void
   private readonly now: () => number
   private readonly env: NodeJS.ProcessEnv
@@ -159,6 +160,16 @@ export class S3ArtifactStore implements ArtifactStore {
         requestChecksumCalculation: 'WHEN_REQUIRED',
         responseChecksumValidation: 'WHEN_REQUIRED'
       })
+    this.presignClient = config.presignCredentials
+      ? new S3Client({
+          region: config.region,
+          endpoint: config.endpoint,
+          forcePathStyle: config.forcePathStyle,
+          credentials: config.presignCredentials,
+          requestChecksumCalculation: 'WHEN_REQUIRED',
+          responseChecksumValidation: 'WHEN_REQUIRED'
+        })
+      : this.client
   }
 
   async getManifestWithMeta(
@@ -500,7 +511,7 @@ export class S3ArtifactStore implements ArtifactStore {
 
   presignGetObject(blobKey: string, expiresInSeconds: number): Promise<string> {
     return getSignedUrl(
-      this.client,
+      this.presignClient,
       new GetObjectCommand({
         Bucket: this.config.bucket,
         Key: blobKey

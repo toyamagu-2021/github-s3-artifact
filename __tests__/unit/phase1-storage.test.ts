@@ -208,6 +208,175 @@ describe('S3 config parser (AC-17)', () => {
       )
     ).toThrow()
   })
+
+  it('parses dedicated presign credentials atomically from inputs or env, ignores them by default, masks secrets before validation throws, and rejects incomplete configs', () => {
+    // Default (used by download): ignores partial and complete S3_ARTIFACT_PRESIGN_* env vars.
+    const defaultMasked: string[] = []
+    const ignoredPartial = parseS3BackendConfig(
+      {},
+      {
+        S3_ARTIFACT_BUCKET: 'b',
+        S3_ARTIFACT_PRESIGN_ACCESS_KEY_ID: 'AKIA_PARTIAL_ONLY'
+      },
+      s => defaultMasked.push(s)
+    )
+    expect(ignoredPartial.presignCredentials).toBeUndefined()
+    expect(defaultMasked).toEqual([])
+
+    const ignoredComplete = parseS3BackendConfig(
+      {},
+      {
+        S3_ARTIFACT_BUCKET: 'b',
+        S3_ARTIFACT_PRESIGN_ACCESS_KEY_ID: 'AKIA_ENV_PRESIGN',
+        S3_ARTIFACT_PRESIGN_SECRET_ACCESS_KEY: 'ENV_PRESIGN_SECRET',
+        S3_ARTIFACT_PRESIGN_SESSION_TOKEN: 'ENV_PRESIGN_TOKEN'
+      },
+      s => defaultMasked.push(s)
+    )
+    expect(ignoredComplete.presignCredentials).toBeUndefined()
+
+    const maskedFromEnv: string[] = []
+    const fromEnv = parseS3BackendConfig(
+      {presignAccessKeyId: '   '},
+      {
+        S3_ARTIFACT_BUCKET: 'b',
+        S3_ARTIFACT_PRESIGN_ACCESS_KEY_ID: 'AKIA_ENV_PRESIGN',
+        S3_ARTIFACT_PRESIGN_SECRET_ACCESS_KEY: 'ENV_PRESIGN_SECRET',
+        S3_ARTIFACT_PRESIGN_SESSION_TOKEN: 'ENV_PRESIGN_TOKEN'
+      },
+      s => maskedFromEnv.push(s),
+      {includePresignCredentials: true}
+    )
+    expect(fromEnv.presignCredentials).toEqual({
+      accessKeyId: 'AKIA_ENV_PRESIGN',
+      secretAccessKey: 'ENV_PRESIGN_SECRET',
+      sessionToken: 'ENV_PRESIGN_TOKEN'
+    })
+    expect(maskedFromEnv).toContain('ENV_PRESIGN_SECRET')
+    expect(maskedFromEnv).toContain('ENV_PRESIGN_TOKEN')
+    expect(maskedFromEnv).not.toContain('AKIA_ENV_PRESIGN')
+
+    // Atomic source resolution: static input pair must NOT inherit env session token.
+    const maskedFromInput: string[] = []
+    const fromInput = parseS3BackendConfig(
+      {
+        bucket: 'b',
+        presignAccessKeyId: 'AKIA_INPUT_PRESIGN',
+        presignSecretAccessKey: 'INPUT_PRESIGN_SECRET'
+      },
+      {
+        S3_ARTIFACT_PRESIGN_ACCESS_KEY_ID: 'AKIA_ENV_PRESIGN',
+        S3_ARTIFACT_PRESIGN_SECRET_ACCESS_KEY: 'ENV_PRESIGN_SECRET',
+        S3_ARTIFACT_PRESIGN_SESSION_TOKEN: 'ENV_PRESIGN_TOKEN'
+      },
+      s => maskedFromInput.push(s),
+      {includePresignCredentials: true}
+    )
+    expect(fromInput.presignCredentials).toEqual({
+      accessKeyId: 'AKIA_INPUT_PRESIGN',
+      secretAccessKey: 'INPUT_PRESIGN_SECRET',
+      sessionToken: undefined
+    })
+    expect(maskedFromInput).toContain('INPUT_PRESIGN_SECRET')
+    expect(maskedFromInput).toContain('ENV_PRESIGN_SECRET')
+    expect(maskedFromInput).toContain('ENV_PRESIGN_TOKEN')
+    expect(maskedFromInput).not.toContain('AKIA_INPUT_PRESIGN')
+    expect(maskedFromInput).not.toContain('AKIA_ENV_PRESIGN')
+
+    // Atomic source resolution: partial input must NOT splice with complete env vars.
+    expect(() =>
+      parseS3BackendConfig(
+        {bucket: 'b', presignAccessKeyId: 'AKIA_INPUT_ONLY'},
+        {
+          S3_ARTIFACT_PRESIGN_ACCESS_KEY_ID: 'AKIA_ENV_PRESIGN',
+          S3_ARTIFACT_PRESIGN_SECRET_ACCESS_KEY: 'ENV_PRESIGN_SECRET'
+        },
+        () => {},
+        {includePresignCredentials: true}
+      )
+    ).toThrow(/presign-secret-access-key/)
+
+    expect(() =>
+      parseS3BackendConfig(
+        {bucket: 'b', presignSessionToken: 'INPUT_TOKEN_ONLY'},
+        {
+          S3_ARTIFACT_PRESIGN_ACCESS_KEY_ID: 'AKIA_ENV_PRESIGN',
+          S3_ARTIFACT_PRESIGN_SECRET_ACCESS_KEY: 'ENV_PRESIGN_SECRET'
+        },
+        () => {},
+        {includePresignCredentials: true}
+      )
+    ).toThrow(/presign-session-token/)
+
+    expect(() =>
+      parseS3BackendConfig(
+        {bucket: 'b', presignAccessKeyId: 'ONLY_KEY_ID'},
+        {},
+        () => {},
+        {includePresignCredentials: true}
+      )
+    ).toThrow(/presign-access-key-id/)
+
+    const maskedPartialSecret: string[] = []
+    expect(() =>
+      parseS3BackendConfig(
+        {bucket: 'b', presignSecretAccessKey: 'ONLY_SECRET'},
+        {},
+        s => maskedPartialSecret.push(s),
+        {includePresignCredentials: true}
+      )
+    ).toThrow(/presign-secret-access-key/)
+    expect(maskedPartialSecret).toContain('ONLY_SECRET')
+
+    const maskedTokenOnly: string[] = []
+    expect(() =>
+      parseS3BackendConfig(
+        {bucket: 'b', presignSessionToken: 'ONLY_TOKEN'},
+        {},
+        s => maskedTokenOnly.push(s),
+        {includePresignCredentials: true}
+      )
+    ).toThrow(/presign-session-token/)
+    expect(maskedTokenOnly).toContain('ONLY_TOKEN')
+
+    expect(() =>
+      parseS3BackendConfig(
+        {bucket: 'b'},
+        {S3_ARTIFACT_PRESIGN_SESSION_TOKEN: 'ENV_ONLY_TOKEN'},
+        () => {},
+        {includePresignCredentials: true}
+      )
+    ).toThrow(/presign-session-token/)
+
+    // Early masking: secrets are masked even when earliest validation (missing bucket) throws.
+    const maskedBeforeBucketError: string[] = []
+    expect(() =>
+      parseS3BackendConfig(
+        {
+          accessKeyId: 'AKIA_UPLOAD_UNMASKED',
+          secretAccessKey: 'UPLOAD_SECRET_EARLY',
+          sessionToken: 'UPLOAD_TOKEN_EARLY',
+          presignAccessKeyId: 'AKIA_PRESIGN_UNMASKED',
+          presignSecretAccessKey: 'PRESIGN_SECRET_EARLY',
+          presignSessionToken: 'PRESIGN_TOKEN_EARLY'
+        },
+        {
+          S3_ARTIFACT_PRESIGN_SECRET_ACCESS_KEY: 'ENV_PRESIGN_SECRET_EARLY',
+          S3_ARTIFACT_PRESIGN_SESSION_TOKEN: 'ENV_PRESIGN_TOKEN_EARLY'
+        },
+        s => maskedBeforeBucketError.push(s),
+        {includePresignCredentials: true}
+      )
+    ).toThrow(/S3 bucket is required/)
+    expect(maskedBeforeBucketError).toContain('UPLOAD_SECRET_EARLY')
+    expect(maskedBeforeBucketError).toContain('UPLOAD_TOKEN_EARLY')
+    expect(maskedBeforeBucketError).toContain('PRESIGN_SECRET_EARLY')
+    expect(maskedBeforeBucketError).toContain('PRESIGN_TOKEN_EARLY')
+    expect(maskedBeforeBucketError).toContain('ENV_PRESIGN_SECRET_EARLY')
+    expect(maskedBeforeBucketError).toContain('ENV_PRESIGN_TOKEN_EARLY')
+    expect(maskedBeforeBucketError).not.toContain('AKIA_UPLOAD_UNMASKED')
+    expect(maskedBeforeBucketError).not.toContain('AKIA_PRESIGN_UNMASKED')
+  })
 })
 
 describe('key layout and InMemoryArtifactStore', () => {
@@ -578,8 +747,9 @@ describe('key layout and InMemoryArtifactStore', () => {
       endpoint: 'https://s3.example.test',
       forcePathStyle: true,
       credentials: {
-        accessKeyId: 'AKIA_PRESIGN',
-        secretAccessKey: 'SECRET_PRESIGN'
+        accessKeyId: 'AKIA_UPLOAD',
+        secretAccessKey: 'SECRET_UPLOAD',
+        sessionToken: 'UPLOAD_SESSION_TOKEN'
       }
     })
     const url = await s3Store.presignGetObject('owner/repo/runs/101/blobs/99', 120)
@@ -587,7 +757,72 @@ describe('key layout and InMemoryArtifactStore', () => {
     expect(parsed.origin).toBe('https://s3.example.test')
     expect(parsed.pathname).toBe('/presign-b/owner/repo/runs/101/blobs/99')
     expect(parsed.searchParams.get('X-Amz-Expires')).toBe('120')
+    expect(parsed.searchParams.get('X-Amz-Credential')).toMatch(/^AKIA_UPLOAD\//)
+    expect(parsed.searchParams.get('X-Amz-Security-Token')).toBe('UPLOAD_SESSION_TOKEN')
     expect(parsed.searchParams.get('X-Amz-Signature')).toMatch(/^[0-9a-f]{64}$/)
+
+    const dedicatedStore = new S3ArtifactStore({
+      bucket: parseBucketName('presign-b'),
+      keyPrefix: '',
+      region: 'us-east-1',
+      endpoint: 'https://s3.example.test',
+      forcePathStyle: true,
+      credentials: {
+        accessKeyId: 'AKIA_UPLOAD',
+        secretAccessKey: 'SECRET_UPLOAD',
+        sessionToken: 'UPLOAD_SESSION_TOKEN'
+      },
+      presignCredentials: {
+        accessKeyId: 'AKIA_DEDICATED_SIGNER',
+        secretAccessKey: 'SECRET_DEDICATED_SIGNER'
+      }
+    })
+    const dedicatedUrl = await dedicatedStore.presignGetObject(
+      'owner/repo/runs/101/blobs/99',
+      300
+    )
+    const dedicatedParsed = new URL(dedicatedUrl)
+    expect(dedicatedParsed.origin).toBe('https://s3.example.test')
+    expect(dedicatedParsed.pathname).toBe('/presign-b/owner/repo/runs/101/blobs/99')
+    expect(dedicatedParsed.searchParams.get('X-Amz-Expires')).toBe('300')
+    expect(dedicatedParsed.searchParams.get('X-Amz-Credential')).toMatch(
+      /^AKIA_DEDICATED_SIGNER\//
+    )
+    expect(dedicatedParsed.searchParams.get('X-Amz-Credential')).not.toContain(
+      'AKIA_UPLOAD'
+    )
+    expect(dedicatedParsed.searchParams.get('X-Amz-Security-Token')).toBeNull()
+    expect(dedicatedParsed.searchParams.get('X-Amz-Signature')).toMatch(
+      /^[0-9a-f]{64}$/
+    )
+
+    const dedicatedWithTokenStore = new S3ArtifactStore({
+      bucket: parseBucketName('presign-b'),
+      keyPrefix: '',
+      region: 'us-east-1',
+      endpoint: 'https://s3.example.test',
+      forcePathStyle: true,
+      credentials: {
+        accessKeyId: 'AKIA_UPLOAD',
+        secretAccessKey: 'SECRET_UPLOAD'
+      },
+      presignCredentials: {
+        accessKeyId: 'ASIA_DEDICATED_SIGNER',
+        secretAccessKey: 'SECRET_DEDICATED_SIGNER',
+        sessionToken: 'PRESIGN_SESSION_TOKEN'
+      }
+    })
+    const tokenUrl = await dedicatedWithTokenStore.presignGetObject(
+      'owner/repo/runs/101/blobs/99',
+      300
+    )
+    const tokenParsed = new URL(tokenUrl)
+    expect(tokenParsed.searchParams.get('X-Amz-Credential')).toMatch(
+      /^ASIA_DEDICATED_SIGNER\//
+    )
+    expect(tokenParsed.searchParams.get('X-Amz-Security-Token')).toBe(
+      'PRESIGN_SESSION_TOKEN'
+    )
 
     const memStore = new InMemoryArtifactStore(parseBucketName('presign-b'))
     await expect(
