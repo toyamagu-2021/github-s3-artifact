@@ -6,6 +6,7 @@ import {runActionBoundary} from '../helpers/action-harness.js'
 import {parseBucketName, type S3BackendConfig} from '../../src/shared/types.js'
 import {InMemoryArtifactStore} from '../../src/storage/memory-store.js'
 import {S3ArtifactStore} from '../../src/storage/s3-store.js'
+import {runDownloadAction} from '../../src/download/action.js'
 import {runMergeAction} from '../../src/merge/action.js'
 import {runUploadAction} from '../../src/upload/action.js'
 
@@ -269,5 +270,160 @@ describe('presigned artifact-url', () => {
     expect(`${tokenOnly.stdout}\n${tokenOnly.stderr}`).toContain(
       'presign-session-token'
     )
+  })
+
+  it('isolates presign input overrides from env vars, ignores S3_ARTIFACT_PRESIGN_* in download, and masks secrets before early validation throws', async () => {
+    await fs.writeFile(path.join(workspace, 'atomic.txt'), 'payload')
+
+    const makeSigningStore = (config: S3BackendConfig) => {
+      const s3Signer = new S3ArtifactStore(config)
+      store.presignGetObject = (blobKey: string, expiresInSeconds: number) =>
+        s3Signer.presignGetObject(blobKey, expiresInSeconds)
+      return store
+    }
+
+    const baseS3Env = {
+      ...env(),
+      S3_ARTIFACT_ENDPOINT: 'https://s3.example.test',
+      S3_ARTIFACT_REGION: 'us-east-1',
+      S3_ARTIFACT_FORCE_PATH_STYLE: 'true'
+    }
+
+    // Finding 1a: static presign inputs must NOT inherit env S3_ARTIFACT_PRESIGN_SESSION_TOKEN.
+    const staticOverride = await runActionBoundary({
+      cwd: workspace,
+      env: {
+        ...baseS3Env,
+        S3_ARTIFACT_PRESIGN_ACCESS_KEY_ID: 'ASIA_ENV_TEMP',
+        S3_ARTIFACT_PRESIGN_SECRET_ACCESS_KEY: 'ENV_TEMP_SECRET',
+        S3_ARTIFACT_PRESIGN_SESSION_TOKEN: 'ENV_TEMP_TOKEN'
+      },
+      inputs: {
+        name: 'atomic-static',
+        path: 'atomic.txt',
+        'artifact-url-format': 'presigned',
+        'presign-access-key-id': 'AKIA_STATIC_INPUT',
+        'presign-secret-access-key': 'STATIC_INPUT_SECRET'
+      },
+      run: () => runUploadAction({createStore: makeSigningStore})
+    })
+    expect(staticOverride.exitCode).toBe(0)
+    const staticUrl = new URL(staticOverride.outputs['artifact-url']!)
+    expect(staticUrl.searchParams.get('X-Amz-Credential')).toMatch(
+      /^AKIA_STATIC_INPUT\//
+    )
+    expect(staticUrl.searchParams.get('X-Amz-Security-Token')).toBeNull()
+
+    // Finding 1b: partial presign input must fail instead of splicing with env secret.
+    const partialOverride = await runActionBoundary({
+      cwd: workspace,
+      env: {
+        ...baseS3Env,
+        S3_ARTIFACT_PRESIGN_ACCESS_KEY_ID: 'AKIA_ENV',
+        S3_ARTIFACT_PRESIGN_SECRET_ACCESS_KEY: 'ENV_SECRET'
+      },
+      inputs: {
+        name: 'atomic-partial',
+        path: 'atomic.txt',
+        'artifact-url-format': 'presigned',
+        'presign-access-key-id': 'AKIA_INPUT_ONLY'
+      },
+      run: () => runUploadAction({createStore: makeSigningStore})
+    })
+    expect(partialOverride.exitCode).not.toBe(0)
+    expect(`${partialOverride.stdout}\n${partialOverride.stderr}`).toContain(
+      'presign-secret-access-key'
+    )
+
+    // Finding 2: download ignores partial S3_ARTIFACT_PRESIGN_* env vars completely.
+    const outDir = path.join(workspace, 'dl-out')
+    let capturedDownloadConfig: S3BackendConfig | undefined
+    const dl = await runActionBoundary({
+      cwd: workspace,
+      env: {
+        ...baseS3Env,
+        S3_ARTIFACT_PRESIGN_ACCESS_KEY_ID: 'AKIA_PARTIAL_WORKFLOW_ENV'
+      },
+      inputs: {
+        name: 'atomic-static',
+        path: outDir
+      },
+      run: () =>
+        runDownloadAction({
+          createStore: config => {
+            capturedDownloadConfig = config
+            return store
+          }
+        })
+    })
+    expect(dl.exitCode).toBe(0)
+    expect(capturedDownloadConfig?.presignCredentials).toBeUndefined()
+    expect(await fs.readFile(path.join(outDir, 'atomic.txt'), 'utf8')).toBe('payload')
+
+    // Finding 3: secrets are masked even when early validation throws before parseS3BackendConfig.
+    const uploadEarlyFail = await runActionBoundary({
+      cwd: workspace,
+      env: {
+        ...env(),
+        S3_ARTIFACT_PRESIGN_SECRET_ACCESS_KEY: 'ENV_PRESIGN_SECRET_FAIL',
+        S3_ARTIFACT_PRESIGN_SESSION_TOKEN: 'ENV_PRESIGN_TOKEN_FAIL'
+      },
+      inputs: {
+        name: 'early-fail',
+        path: 'atomic.txt',
+        'presign-expires-seconds': '0',
+        'access-key-id': 'AKIA_UPLOAD_EARLY',
+        'secret-access-key': 'UPLOAD_SECRET_FAIL',
+        'session-token': 'UPLOAD_TOKEN_FAIL',
+        'presign-access-key-id': 'AKIA_PRESIGN_EARLY',
+        'presign-secret-access-key': 'INPUT_PRESIGN_SECRET_FAIL',
+        'presign-session-token': 'INPUT_PRESIGN_TOKEN_FAIL'
+      },
+      run: () => runUploadAction({createStore: () => store})
+    })
+    expect(uploadEarlyFail.exitCode).not.toBe(0)
+    expect(uploadEarlyFail.maskedSecrets).toContain('UPLOAD_SECRET_FAIL')
+    expect(uploadEarlyFail.maskedSecrets).toContain('UPLOAD_TOKEN_FAIL')
+    expect(uploadEarlyFail.maskedSecrets).toContain('INPUT_PRESIGN_SECRET_FAIL')
+    expect(uploadEarlyFail.maskedSecrets).toContain('INPUT_PRESIGN_TOKEN_FAIL')
+    expect(uploadEarlyFail.maskedSecrets).toContain('ENV_PRESIGN_SECRET_FAIL')
+    expect(uploadEarlyFail.maskedSecrets).toContain('ENV_PRESIGN_TOKEN_FAIL')
+    expect(uploadEarlyFail.maskedSecrets).not.toContain('AKIA_UPLOAD_EARLY')
+    expect(uploadEarlyFail.maskedSecrets).not.toContain('AKIA_PRESIGN_EARLY')
+
+    const mergeEarlyFail = await runActionBoundary({
+      cwd: workspace,
+      env: env(),
+      inputs: {
+        name: 'merge-early-fail',
+        pattern: '*',
+        'presign-expires-seconds': '0',
+        'secret-access-key': 'MERGE_UPLOAD_SECRET_FAIL',
+        'presign-secret-access-key': 'MERGE_PRESIGN_SECRET_FAIL',
+        'presign-session-token': 'MERGE_PRESIGN_TOKEN_FAIL'
+      },
+      run: () => runMergeAction({createStore: () => store})
+    })
+    expect(mergeEarlyFail.exitCode).not.toBe(0)
+    expect(mergeEarlyFail.maskedSecrets).toContain('MERGE_UPLOAD_SECRET_FAIL')
+    expect(mergeEarlyFail.maskedSecrets).toContain('MERGE_PRESIGN_SECRET_FAIL')
+    expect(mergeEarlyFail.maskedSecrets).toContain('MERGE_PRESIGN_TOKEN_FAIL')
+
+    const downloadEarlyFail = await runActionBoundary({
+      cwd: workspace,
+      env: env(),
+      inputs: {
+        name: 'a',
+        'artifact-ids': '123',
+        'access-key-id': 'AKIA_DL_EARLY',
+        'secret-access-key': 'DL_SECRET_FAIL',
+        'session-token': 'DL_TOKEN_FAIL'
+      },
+      run: () => runDownloadAction({createStore: () => store})
+    })
+    expect(downloadEarlyFail.exitCode).not.toBe(0)
+    expect(downloadEarlyFail.maskedSecrets).toContain('DL_SECRET_FAIL')
+    expect(downloadEarlyFail.maskedSecrets).toContain('DL_TOKEN_FAIL')
+    expect(downloadEarlyFail.maskedSecrets).not.toContain('AKIA_DL_EARLY')
   })
 })

@@ -1,6 +1,6 @@
 import * as core from '@actions/core'
 import {ArtifactValidationError} from '../shared/errors.js'
-import {parseS3BackendConfig} from '../shared/s3-config.js'
+import {maskS3Secrets, parseS3BackendConfig} from '../shared/s3-config.js'
 import {
   type RunScope,
   type S3BackendConfig,
@@ -78,6 +78,29 @@ function clampRetentionDays(
 export function parseUploadInputs(
   env: NodeJS.ProcessEnv = process.env
 ): UploadActionInputs {
+  const masked = new Set<string>()
+  const maskSecret = (secret: string): void => {
+    if (!masked.has(secret)) {
+      masked.add(secret)
+      core.setSecret(secret)
+    }
+  }
+  const secretAccessKey = getOptionalInput('secret-access-key')
+  const sessionToken = getOptionalInput('session-token')
+  const presignSecretAccessKey = getOptionalInput('presign-secret-access-key')
+  const presignSessionToken = getOptionalInput('presign-session-token')
+  maskS3Secrets(
+    {
+      secretAccessKey,
+      sessionToken,
+      presignSecretAccessKey,
+      presignSessionToken
+    },
+    env,
+    maskSecret,
+    {includePresignCredentials: true}
+  )
+
   const artifactNameRaw = getOptionalInput('name') ?? 'artifact'
   const searchPath = core.getInput('path', {required: true})
   const ifNoFilesRaw = (getOptionalInput('if-no-files-found') ?? 'warn').toLowerCase()
@@ -153,14 +176,15 @@ export function parseUploadInputs(
       endpoint: getOptionalInput('endpoint'),
       forcePathStyle: getOptionalInput('force-path-style'),
       accessKeyId: getOptionalInput('access-key-id'),
-      secretAccessKey: getOptionalInput('secret-access-key'),
-      sessionToken: getOptionalInput('session-token'),
+      secretAccessKey,
+      sessionToken,
       presignAccessKeyId: getOptionalInput('presign-access-key-id'),
-      presignSecretAccessKey: getOptionalInput('presign-secret-access-key'),
-      presignSessionToken: getOptionalInput('presign-session-token')
+      presignSecretAccessKey,
+      presignSessionToken
     },
     env,
-    secret => core.setSecret(secret)
+    maskSecret,
+    {includePresignCredentials: true}
   )
 
   const repository = env.GITHUB_REPOSITORY ?? ''

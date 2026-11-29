@@ -53696,6 +53696,27 @@ function pickFirstNonEmpty(...values) {
   }
   return void 0;
 }
+function maskS3Secrets(overrides, env2, maskSecret, options = {}) {
+  const candidates = [
+    pickFirstNonEmpty(overrides.secretAccessKey),
+    pickFirstNonEmpty(overrides.sessionToken)
+  ];
+  if (options.includePresignCredentials) {
+    candidates.push(
+      pickFirstNonEmpty(overrides.presignSecretAccessKey),
+      pickFirstNonEmpty(overrides.presignSessionToken),
+      pickFirstNonEmpty(env2.S3_ARTIFACT_PRESIGN_SECRET_ACCESS_KEY),
+      pickFirstNonEmpty(env2.S3_ARTIFACT_PRESIGN_SESSION_TOKEN)
+    );
+  }
+  const seen = /* @__PURE__ */ new Set();
+  for (const secret of candidates) {
+    if (secret && !seen.has(secret)) {
+      seen.add(secret);
+      maskSecret(secret);
+    }
+  }
+}
 function normalizeKeyPrefix(rawPrefix) {
   return rawPrefix.trim().replace(/^\/+|\/+$/g, "");
 }
@@ -53714,7 +53735,9 @@ function parseBooleanFlag(raw, name) {
     `Invalid boolean value for '${name}': '${raw}'. Expected 'true' or 'false'.`
   );
 }
-function parseS3BackendConfig(overrides, env2, maskSecret) {
+function parseS3BackendConfig(overrides, env2, maskSecret, options = {}) {
+  const includePresignCredentials = options.includePresignCredentials ?? false;
+  maskS3Secrets(overrides, env2, maskSecret, { includePresignCredentials });
   const rawBucket = pickFirstNonEmpty(overrides.bucket, env2.S3_ARTIFACT_BUCKET);
   if (!rawBucket) {
     throw new ArtifactValidationError(
@@ -53759,39 +53782,38 @@ function parseS3BackendConfig(overrides, env2, maskSecret) {
       "Both 'access-key-id' and 'secret-access-key' must be provided together when overriding credentials via action inputs."
     );
   }
-  if (secretAccessKey) {
-    maskSecret(secretAccessKey);
-  }
-  if (sessionToken) {
-    maskSecret(sessionToken);
-  }
-  const presignAccessKeyId = pickFirstNonEmpty(
-    overrides.presignAccessKeyId,
-    env2.S3_ARTIFACT_PRESIGN_ACCESS_KEY_ID
-  );
-  const presignSecretAccessKey = pickFirstNonEmpty(
-    overrides.presignSecretAccessKey,
-    env2.S3_ARTIFACT_PRESIGN_SECRET_ACCESS_KEY
-  );
-  const presignSessionToken = pickFirstNonEmpty(
-    overrides.presignSessionToken,
-    env2.S3_ARTIFACT_PRESIGN_SESSION_TOKEN
-  );
-  if (presignSecretAccessKey) {
-    maskSecret(presignSecretAccessKey);
-  }
-  if (presignSessionToken) {
-    maskSecret(presignSessionToken);
-  }
-  if (presignAccessKeyId && !presignSecretAccessKey || !presignAccessKeyId && presignSecretAccessKey) {
-    throw new ArtifactValidationError(
-      "Both 'presign-access-key-id' and 'presign-secret-access-key' must be provided together when configuring dedicated presign credentials."
+  let presignCredentials;
+  if (includePresignCredentials) {
+    const inputPresignAccessKeyId = pickFirstNonEmpty(overrides.presignAccessKeyId);
+    const inputPresignSecretAccessKey = pickFirstNonEmpty(
+      overrides.presignSecretAccessKey
     );
-  }
-  if (presignSessionToken && (!presignAccessKeyId || !presignSecretAccessKey)) {
-    throw new ArtifactValidationError(
-      "'presign-session-token' requires both 'presign-access-key-id' and 'presign-secret-access-key'."
+    const inputPresignSessionToken = pickFirstNonEmpty(
+      overrides.presignSessionToken
     );
+    const hasPresignInput = Boolean(
+      inputPresignAccessKeyId || inputPresignSecretAccessKey || inputPresignSessionToken
+    );
+    const presignAccessKeyId = hasPresignInput ? inputPresignAccessKeyId : pickFirstNonEmpty(env2.S3_ARTIFACT_PRESIGN_ACCESS_KEY_ID);
+    const presignSecretAccessKey = hasPresignInput ? inputPresignSecretAccessKey : pickFirstNonEmpty(env2.S3_ARTIFACT_PRESIGN_SECRET_ACCESS_KEY);
+    const presignSessionToken = hasPresignInput ? inputPresignSessionToken : pickFirstNonEmpty(env2.S3_ARTIFACT_PRESIGN_SESSION_TOKEN);
+    if (presignAccessKeyId && !presignSecretAccessKey || !presignAccessKeyId && presignSecretAccessKey) {
+      throw new ArtifactValidationError(
+        "Both 'presign-access-key-id' and 'presign-secret-access-key' must be provided together when configuring dedicated presign credentials."
+      );
+    }
+    if (presignSessionToken && (!presignAccessKeyId || !presignSecretAccessKey)) {
+      throw new ArtifactValidationError(
+        "'presign-session-token' requires both 'presign-access-key-id' and 'presign-secret-access-key'."
+      );
+    }
+    if (presignAccessKeyId && presignSecretAccessKey) {
+      presignCredentials = {
+        accessKeyId: presignAccessKeyId,
+        secretAccessKey: presignSecretAccessKey,
+        sessionToken: presignSessionToken
+      };
+    }
   }
   return {
     bucket,
@@ -53804,11 +53826,7 @@ function parseS3BackendConfig(overrides, env2, maskSecret) {
       secretAccessKey,
       sessionToken
     } : void 0,
-    presignCredentials: presignAccessKeyId && presignSecretAccessKey ? {
-      accessKeyId: presignAccessKeyId,
-      secretAccessKey: presignSecretAccessKey,
-      sessionToken: presignSessionToken
-    } : void 0
+    presignCredentials
   };
 }
 
@@ -54289,6 +54307,28 @@ function clampRetentionDays(requested, env2) {
   return requested;
 }
 function parseUploadInputs(env2 = process.env) {
+  const masked = /* @__PURE__ */ new Set();
+  const maskSecret = (secret) => {
+    if (!masked.has(secret)) {
+      masked.add(secret);
+      setSecret(secret);
+    }
+  };
+  const secretAccessKey = getOptionalInput("secret-access-key");
+  const sessionToken = getOptionalInput("session-token");
+  const presignSecretAccessKey = getOptionalInput("presign-secret-access-key");
+  const presignSessionToken = getOptionalInput("presign-session-token");
+  maskS3Secrets(
+    {
+      secretAccessKey,
+      sessionToken,
+      presignSecretAccessKey,
+      presignSessionToken
+    },
+    env2,
+    maskSecret,
+    { includePresignCredentials: true }
+  );
   const artifactNameRaw = getOptionalInput("name") ?? "artifact";
   const searchPath = getInput("path", { required: true });
   const ifNoFilesRaw = (getOptionalInput("if-no-files-found") ?? "warn").toLowerCase();
@@ -54344,14 +54384,15 @@ function parseUploadInputs(env2 = process.env) {
       endpoint: getOptionalInput("endpoint"),
       forcePathStyle: getOptionalInput("force-path-style"),
       accessKeyId: getOptionalInput("access-key-id"),
-      secretAccessKey: getOptionalInput("secret-access-key"),
-      sessionToken: getOptionalInput("session-token"),
+      secretAccessKey,
+      sessionToken,
       presignAccessKeyId: getOptionalInput("presign-access-key-id"),
-      presignSecretAccessKey: getOptionalInput("presign-secret-access-key"),
-      presignSessionToken: getOptionalInput("presign-session-token")
+      presignSecretAccessKey,
+      presignSessionToken
     },
     env2,
-    (secret) => setSecret(secret)
+    maskSecret,
+    { includePresignCredentials: true }
   );
   const repository = env2.GITHUB_REPOSITORY ?? "";
   const runId = env2.GITHUB_RUN_ID ?? "";

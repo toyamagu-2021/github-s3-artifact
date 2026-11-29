@@ -2,7 +2,7 @@ import * as core from '@actions/core'
 import * as os from 'node:os'
 import * as path from 'node:path'
 import {ArtifactValidationError} from '../shared/errors.js'
-import {parseS3BackendConfig} from '../shared/s3-config.js'
+import {maskS3Secrets, parseS3BackendConfig} from '../shared/s3-config.js'
 import {
   type ArtifactId,
   type ArtifactName,
@@ -58,6 +58,17 @@ export function expandDestinationPath(
 export function parseDownloadInputs(
   env: NodeJS.ProcessEnv = process.env
 ): DownloadActionInputs {
+  const masked = new Set<string>()
+  const maskSecret = (secret: string): void => {
+    if (!masked.has(secret)) {
+      masked.add(secret)
+      core.setSecret(secret)
+    }
+  }
+  const secretAccessKey = getOptionalInput('secret-access-key')
+  const sessionToken = getOptionalInput('session-token')
+  maskS3Secrets({secretAccessKey, sessionToken}, env, maskSecret)
+
   const rawName = getOptionalInput('name')
   const rawArtifactIds = getOptionalInput('artifact-ids')
   const pattern = getOptionalInput('pattern')
@@ -115,11 +126,11 @@ export function parseDownloadInputs(
       endpoint: getOptionalInput('endpoint'),
       forcePathStyle: getOptionalInput('force-path-style'),
       accessKeyId: getOptionalInput('access-key-id'),
-      secretAccessKey: getOptionalInput('secret-access-key'),
-      sessionToken: getOptionalInput('session-token')
+      secretAccessKey,
+      sessionToken
     },
     env,
-    secret => core.setSecret(secret)
+    maskSecret
   )
 
   return {

@@ -15,6 +15,10 @@ export interface RawS3InputOverrides {
   readonly presignSessionToken?: string
 }
 
+export interface ParseS3BackendConfigOptions {
+  readonly includePresignCredentials?: boolean
+}
+
 function pickFirstNonEmpty(
   ...values: ReadonlyArray<string | undefined>
 ): string | undefined {
@@ -27,6 +31,40 @@ function pickFirstNonEmpty(
     }
   }
   return undefined
+}
+
+export function maskS3Secrets(
+  overrides: Pick<
+    RawS3InputOverrides,
+    | 'secretAccessKey'
+    | 'sessionToken'
+    | 'presignSecretAccessKey'
+    | 'presignSessionToken'
+  >,
+  env: NodeJS.ProcessEnv,
+  maskSecret: (secret: string) => void,
+  options: ParseS3BackendConfigOptions = {}
+): void {
+  const candidates: Array<string | undefined> = [
+    pickFirstNonEmpty(overrides.secretAccessKey),
+    pickFirstNonEmpty(overrides.sessionToken)
+  ]
+  if (options.includePresignCredentials) {
+    candidates.push(
+      pickFirstNonEmpty(overrides.presignSecretAccessKey),
+      pickFirstNonEmpty(overrides.presignSessionToken),
+      pickFirstNonEmpty(env.S3_ARTIFACT_PRESIGN_SECRET_ACCESS_KEY),
+      pickFirstNonEmpty(env.S3_ARTIFACT_PRESIGN_SESSION_TOKEN)
+    )
+  }
+
+  const seen = new Set<string>()
+  for (const secret of candidates) {
+    if (secret && !seen.has(secret)) {
+      seen.add(secret)
+      maskSecret(secret)
+    }
+  }
 }
 
 export function normalizeKeyPrefix(rawPrefix: string): string {
@@ -52,8 +90,14 @@ function parseBooleanFlag(raw: string | undefined, name: string): boolean {
 export function parseS3BackendConfig(
   overrides: RawS3InputOverrides,
   env: NodeJS.ProcessEnv,
-  maskSecret: (secret: string) => void
+  maskSecret: (secret: string) => void,
+  options: ParseS3BackendConfigOptions = {}
 ): S3BackendConfig {
+  const includePresignCredentials = options.includePresignCredentials ?? false
+
+  // Mask any provided secrets before any validation can throw.
+  maskS3Secrets(overrides, env, maskSecret, {includePresignCredentials})
+
   const rawBucket = pickFirstNonEmpty(overrides.bucket, env.S3_ARTIFACT_BUCKET)
   if (!rawBucket) {
     throw new ArtifactValidationError(
@@ -106,45 +150,55 @@ export function parseS3BackendConfig(
     )
   }
 
-  if (secretAccessKey) {
-    maskSecret(secretAccessKey)
-  }
-  if (sessionToken) {
-    maskSecret(sessionToken)
-  }
-
-  const presignAccessKeyId = pickFirstNonEmpty(
-    overrides.presignAccessKeyId,
-    env.S3_ARTIFACT_PRESIGN_ACCESS_KEY_ID
-  )
-  const presignSecretAccessKey = pickFirstNonEmpty(
-    overrides.presignSecretAccessKey,
-    env.S3_ARTIFACT_PRESIGN_SECRET_ACCESS_KEY
-  )
-  const presignSessionToken = pickFirstNonEmpty(
-    overrides.presignSessionToken,
-    env.S3_ARTIFACT_PRESIGN_SESSION_TOKEN
-  )
-
-  if (presignSecretAccessKey) {
-    maskSecret(presignSecretAccessKey)
-  }
-  if (presignSessionToken) {
-    maskSecret(presignSessionToken)
-  }
-
-  if (
-    (presignAccessKeyId && !presignSecretAccessKey) ||
-    (!presignAccessKeyId && presignSecretAccessKey)
-  ) {
-    throw new ArtifactValidationError(
-      "Both 'presign-access-key-id' and 'presign-secret-access-key' must be provided together when configuring dedicated presign credentials."
+  let presignCredentials: S3BackendConfig['presignCredentials']
+  if (includePresignCredentials) {
+    const inputPresignAccessKeyId = pickFirstNonEmpty(overrides.presignAccessKeyId)
+    const inputPresignSecretAccessKey = pickFirstNonEmpty(
+      overrides.presignSecretAccessKey
     )
-  }
-  if (presignSessionToken && (!presignAccessKeyId || !presignSecretAccessKey)) {
-    throw new ArtifactValidationError(
-      "'presign-session-token' requires both 'presign-access-key-id' and 'presign-secret-access-key'."
+    const inputPresignSessionToken = pickFirstNonEmpty(
+      overrides.presignSessionToken
     )
+    const hasPresignInput = Boolean(
+      inputPresignAccessKeyId ||
+        inputPresignSecretAccessKey ||
+        inputPresignSessionToken
+    )
+
+    const presignAccessKeyId = hasPresignInput
+      ? inputPresignAccessKeyId
+      : pickFirstNonEmpty(env.S3_ARTIFACT_PRESIGN_ACCESS_KEY_ID)
+    const presignSecretAccessKey = hasPresignInput
+      ? inputPresignSecretAccessKey
+      : pickFirstNonEmpty(env.S3_ARTIFACT_PRESIGN_SECRET_ACCESS_KEY)
+    const presignSessionToken = hasPresignInput
+      ? inputPresignSessionToken
+      : pickFirstNonEmpty(env.S3_ARTIFACT_PRESIGN_SESSION_TOKEN)
+
+    if (
+      (presignAccessKeyId && !presignSecretAccessKey) ||
+      (!presignAccessKeyId && presignSecretAccessKey)
+    ) {
+      throw new ArtifactValidationError(
+        "Both 'presign-access-key-id' and 'presign-secret-access-key' must be provided together when configuring dedicated presign credentials."
+      )
+    }
+    if (
+      presignSessionToken &&
+      (!presignAccessKeyId || !presignSecretAccessKey)
+    ) {
+      throw new ArtifactValidationError(
+        "'presign-session-token' requires both 'presign-access-key-id' and 'presign-secret-access-key'."
+      )
+    }
+
+    if (presignAccessKeyId && presignSecretAccessKey) {
+      presignCredentials = {
+        accessKeyId: presignAccessKeyId,
+        secretAccessKey: presignSecretAccessKey,
+        sessionToken: presignSessionToken
+      }
+    }
   }
 
   return {
@@ -161,13 +215,6 @@ export function parseS3BackendConfig(
             sessionToken
           }
         : undefined,
-    presignCredentials:
-      presignAccessKeyId && presignSecretAccessKey
-        ? {
-            accessKeyId: presignAccessKeyId,
-            secretAccessKey: presignSecretAccessKey,
-            sessionToken: presignSessionToken
-          }
-        : undefined
+    presignCredentials
   }
 }
