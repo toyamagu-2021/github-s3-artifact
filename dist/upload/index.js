@@ -53765,6 +53765,34 @@ function parseS3BackendConfig(overrides, env2, maskSecret) {
   if (sessionToken) {
     maskSecret(sessionToken);
   }
+  const presignAccessKeyId = pickFirstNonEmpty(
+    overrides.presignAccessKeyId,
+    env2.S3_ARTIFACT_PRESIGN_ACCESS_KEY_ID
+  );
+  const presignSecretAccessKey = pickFirstNonEmpty(
+    overrides.presignSecretAccessKey,
+    env2.S3_ARTIFACT_PRESIGN_SECRET_ACCESS_KEY
+  );
+  const presignSessionToken = pickFirstNonEmpty(
+    overrides.presignSessionToken,
+    env2.S3_ARTIFACT_PRESIGN_SESSION_TOKEN
+  );
+  if (presignSecretAccessKey) {
+    maskSecret(presignSecretAccessKey);
+  }
+  if (presignSessionToken) {
+    maskSecret(presignSessionToken);
+  }
+  if (presignAccessKeyId && !presignSecretAccessKey || !presignAccessKeyId && presignSecretAccessKey) {
+    throw new ArtifactValidationError(
+      "Both 'presign-access-key-id' and 'presign-secret-access-key' must be provided together when configuring dedicated presign credentials."
+    );
+  }
+  if (presignSessionToken && (!presignAccessKeyId || !presignSecretAccessKey)) {
+    throw new ArtifactValidationError(
+      "'presign-session-token' requires both 'presign-access-key-id' and 'presign-secret-access-key'."
+    );
+  }
   return {
     bucket,
     keyPrefix,
@@ -53775,6 +53803,11 @@ function parseS3BackendConfig(overrides, env2, maskSecret) {
       accessKeyId,
       secretAccessKey,
       sessionToken
+    } : void 0,
+    presignCredentials: presignAccessKeyId && presignSecretAccessKey ? {
+      accessKeyId: presignAccessKeyId,
+      secretAccessKey: presignSecretAccessKey,
+      sessionToken: presignSessionToken
     } : void 0
   };
 }
@@ -53886,9 +53919,18 @@ var S3ArtifactStore = class {
       requestChecksumCalculation: "WHEN_REQUIRED",
       responseChecksumValidation: "WHEN_REQUIRED"
     });
+    this.presignClient = config.presignCredentials ? new import_client_s3.S3Client({
+      region: config.region,
+      endpoint: config.endpoint,
+      forcePathStyle: config.forcePathStyle,
+      credentials: config.presignCredentials,
+      requestChecksumCalculation: "WHEN_REQUIRED",
+      responseChecksumValidation: "WHEN_REQUIRED"
+    }) : this.client;
   }
   config;
   client;
+  presignClient;
   warn;
   now;
   env;
@@ -54182,7 +54224,7 @@ var S3ArtifactStore = class {
   }
   presignGetObject(blobKey, expiresInSeconds) {
     return (0, import_s3_request_presigner.getSignedUrl)(
-      this.client,
+      this.presignClient,
       new import_client_s3.GetObjectCommand({
         Bucket: this.config.bucket,
         Key: blobKey
@@ -54303,7 +54345,10 @@ function parseUploadInputs(env2 = process.env) {
       forcePathStyle: getOptionalInput("force-path-style"),
       accessKeyId: getOptionalInput("access-key-id"),
       secretAccessKey: getOptionalInput("secret-access-key"),
-      sessionToken: getOptionalInput("session-token")
+      sessionToken: getOptionalInput("session-token"),
+      presignAccessKeyId: getOptionalInput("presign-access-key-id"),
+      presignSecretAccessKey: getOptionalInput("presign-secret-access-key"),
+      presignSessionToken: getOptionalInput("presign-session-token")
     },
     env2,
     (secret) => setSecret(secret)

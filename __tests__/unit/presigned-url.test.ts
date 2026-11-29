@@ -3,8 +3,10 @@ import * as fs from 'node:fs/promises'
 import * as os from 'node:os'
 import * as path from 'node:path'
 import {runActionBoundary} from '../helpers/action-harness.js'
-import {parseBucketName} from '../../src/shared/types.js'
+import {parseBucketName, type S3BackendConfig} from '../../src/shared/types.js'
 import {InMemoryArtifactStore} from '../../src/storage/memory-store.js'
+import {S3ArtifactStore} from '../../src/storage/s3-store.js'
+import {runMergeAction} from '../../src/merge/action.js'
 import {runUploadAction} from '../../src/upload/action.js'
 
 describe('presigned artifact-url', () => {
@@ -119,5 +121,153 @@ describe('presigned artifact-url', () => {
     })
     expect(emptyEnv.exitCode).toBe(0)
     expect(emptyEnv.outputs['artifact-url']).toMatch(/^s3:\/\/presign-bucket\//)
+  })
+
+  it('signs upload and merge URLs with dedicated presign credentials from inputs or env and masks only secrets', async () => {
+    await fs.writeFile(path.join(workspace, 'signed.txt'), 'payload')
+
+    const makeSigningStore = (config: S3BackendConfig) => {
+      const s3Signer = new S3ArtifactStore(config)
+      store.presignGetObject = (blobKey: string, expiresInSeconds: number) =>
+        s3Signer.presignGetObject(blobKey, expiresInSeconds)
+      return store
+    }
+
+    const baseS3Env = {
+      ...env(),
+      S3_ARTIFACT_ENDPOINT: 'https://s3.example.test',
+      S3_ARTIFACT_REGION: 'us-east-1',
+      S3_ARTIFACT_FORCE_PATH_STYLE: 'true'
+    }
+
+    const uploadWithInputs = await runActionBoundary({
+      cwd: workspace,
+      env: baseS3Env,
+      inputs: {
+        name: 'upload-input-key',
+        path: 'signed.txt',
+        'access-key-id': 'AKIA_UPLOAD_KEY',
+        'secret-access-key': 'UPLOAD_SECRET',
+        'artifact-url-format': 'presigned',
+        'presign-expires-seconds': '180',
+        'presign-access-key-id': 'AKIA_PRESIGN_INPUT',
+        'presign-secret-access-key': 'PRESIGN_INPUT_SECRET',
+        'presign-session-token': 'PRESIGN_INPUT_TOKEN'
+      },
+      run: () => runUploadAction({createStore: makeSigningStore})
+    })
+    expect(uploadWithInputs.exitCode).toBe(0)
+    const inputUrl = new URL(uploadWithInputs.outputs['artifact-url']!)
+    expect(inputUrl.searchParams.get('X-Amz-Credential')).toMatch(
+      /^AKIA_PRESIGN_INPUT\//
+    )
+    expect(inputUrl.searchParams.get('X-Amz-Credential')).not.toContain(
+      'AKIA_UPLOAD_KEY'
+    )
+    expect(inputUrl.searchParams.get('X-Amz-Security-Token')).toBe(
+      'PRESIGN_INPUT_TOKEN'
+    )
+    expect(uploadWithInputs.maskedSecrets).toContain('PRESIGN_INPUT_SECRET')
+    expect(uploadWithInputs.maskedSecrets).toContain('PRESIGN_INPUT_TOKEN')
+    expect(uploadWithInputs.maskedSecrets).not.toContain('AKIA_PRESIGN_INPUT')
+
+    const uploadWithEnv = await runActionBoundary({
+      cwd: workspace,
+      env: {
+        ...baseS3Env,
+        S3_ARTIFACT_URL_FORMAT: 'presigned',
+        S3_ARTIFACT_PRESIGN_ACCESS_KEY_ID: 'AKIA_PRESIGN_ENV',
+        S3_ARTIFACT_PRESIGN_SECRET_ACCESS_KEY: 'PRESIGN_ENV_SECRET'
+      },
+      inputs: {
+        name: 'upload-env-key',
+        path: 'signed.txt',
+        'access-key-id': 'AKIA_UPLOAD_KEY',
+        'secret-access-key': 'UPLOAD_SECRET'
+      },
+      run: () => runUploadAction({createStore: makeSigningStore})
+    })
+    expect(uploadWithEnv.exitCode).toBe(0)
+    const envUrl = new URL(uploadWithEnv.outputs['artifact-url']!)
+    expect(envUrl.searchParams.get('X-Amz-Credential')).toMatch(
+      /^AKIA_PRESIGN_ENV\//
+    )
+    expect(envUrl.searchParams.get('X-Amz-Security-Token')).toBeNull()
+    expect(uploadWithEnv.maskedSecrets).toContain('PRESIGN_ENV_SECRET')
+    expect(uploadWithEnv.maskedSecrets).not.toContain('AKIA_PRESIGN_ENV')
+
+    const uploadFallback = await runActionBoundary({
+      cwd: workspace,
+      env: baseS3Env,
+      inputs: {
+        name: 'upload-fallback-key',
+        path: 'signed.txt',
+        'access-key-id': 'AKIA_UPLOAD_KEY',
+        'secret-access-key': 'UPLOAD_SECRET',
+        'artifact-url-format': 'presigned'
+      },
+      run: () => runUploadAction({createStore: makeSigningStore})
+    })
+    expect(uploadFallback.exitCode).toBe(0)
+    const fallbackUrl = new URL(uploadFallback.outputs['artifact-url']!)
+    expect(fallbackUrl.searchParams.get('X-Amz-Credential')).toMatch(
+      /^AKIA_UPLOAD_KEY\//
+    )
+
+    const mergeWithInputs = await runActionBoundary({
+      cwd: workspace,
+      env: baseS3Env,
+      inputs: {
+        name: 'merged-presign',
+        pattern: 'upload-input-key',
+        'access-key-id': 'AKIA_UPLOAD_KEY',
+        'secret-access-key': 'UPLOAD_SECRET',
+        'artifact-url-format': 'presigned',
+        'presign-access-key-id': 'AKIA_MERGE_PRESIGN',
+        'presign-secret-access-key': 'MERGE_PRESIGN_SECRET'
+      },
+      run: () => runMergeAction({createStore: makeSigningStore})
+    })
+    expect(mergeWithInputs.exitCode).toBe(0)
+    const mergeUrl = new URL(mergeWithInputs.outputs['artifact-url']!)
+    expect(mergeUrl.searchParams.get('X-Amz-Credential')).toMatch(
+      /^AKIA_MERGE_PRESIGN\//
+    )
+    expect(mergeWithInputs.maskedSecrets).toContain('MERGE_PRESIGN_SECRET')
+    expect(mergeWithInputs.maskedSecrets).not.toContain('AKIA_MERGE_PRESIGN')
+  })
+
+  it('fails upload and merge when presign credentials are incomplete', async () => {
+    await fs.writeFile(path.join(workspace, 'partial.txt'), 'payload')
+
+    const missingSecret = await runActionBoundary({
+      cwd: workspace,
+      env: env(),
+      inputs: {
+        name: 'missing-secret',
+        path: 'partial.txt',
+        'presign-access-key-id': 'AKIA_ONLY'
+      },
+      run: () => runUploadAction({createStore: () => store})
+    })
+    expect(missingSecret.exitCode).not.toBe(0)
+    expect(`${missingSecret.stdout}\n${missingSecret.stderr}`).toContain(
+      'presign-secret-access-key'
+    )
+
+    const tokenOnly = await runActionBoundary({
+      cwd: workspace,
+      env: env(),
+      inputs: {
+        name: 'token-only',
+        pattern: '*',
+        'presign-session-token': 'TOKEN_ONLY'
+      },
+      run: () => runMergeAction({createStore: () => store})
+    })
+    expect(tokenOnly.exitCode).not.toBe(0)
+    expect(`${tokenOnly.stdout}\n${tokenOnly.stderr}`).toContain(
+      'presign-session-token'
+    )
   })
 })

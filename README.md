@@ -100,7 +100,7 @@ Apply [`examples/terraform`](examples/terraform/README.md) in the account that w
 
 The example region is `ap-northeast-1`. `aws_region` has no default in the module. Encryption is SSE-S3 (`AES256`), not KMS. A monthly cost budget is optional and off by default; the runbook recommends `$5` once the stack is up. A required reviewer on the GitHub Environment is optional and, on a solo account, only confirms the dispatch.
 
-Pin `aws-actions/configure-aws-credentials` to a commit. The role session must be at least as long as `presign-expires-seconds`. A presigned URL dies when the session dies. Repositories created after 15 July 2026, including this one, use immutable OIDC subjects (`repo:OWNER@OWNER_ID/REPO@REPO_ID:...`). Read `sub_claim_prefix` from the repository OIDC customization API before writing the trust policy. AWS STS only maps a subset of GitHub claims. The sample does not condition on `workflow_ref` or `event_name`, because those keys never match. A pull request is rejected by `ref` (`refs/heads/main`), `sub` (`:environment:aws-e2e`), and the environment branch policy.
+Pin `aws-actions/configure-aws-credentials` to a commit. Unless you configure [dedicated presigning credentials](#dedicated-presigning-credentials), the role session must be at least as long as `presign-expires-seconds` because a presigned URL dies when the session dies. Repositories created after 15 July 2026, including this one, use immutable OIDC subjects (`repo:OWNER@OWNER_ID/REPO@REPO_ID:...`). Read `sub_claim_prefix` from the repository OIDC customization API before writing the trust policy. AWS STS only maps a subset of GitHub claims. The sample does not condition on `workflow_ref` or `event_name`, because those keys never match. A pull request is rejected by `ref` (`refs/heads/main`), `sub` (`:environment:aws-e2e`), and the environment branch policy.
 
 Do not add a bucket policy that requires the `s3:x-amz-server-side-encryption` request header. This action does not send one. Bucket default encryption still applies.
 
@@ -148,6 +148,48 @@ Attach the following policy to the IAM role assumed by `aws-actions/configure-aw
     }
   ]
 }
+```
+
+## Dedicated Presigning Credentials
+
+By default, `artifact-url-format: presigned` signs URLs using the same credentials used to upload the artifact. When uploads authenticate via short-lived OIDC/STS sessions, any presigned URL expires as soon as that temporary session ends, even if `presign-expires-seconds` is set higher (up to 7 days).
+
+You can supply dedicated signing credentials via `presign-access-key-id`, `presign-secret-access-key`, and optionally `presign-session-token` (or the `S3_ARTIFACT_PRESIGN_ACCESS_KEY_ID`, `S3_ARTIFACT_PRESIGN_SECRET_ACCESS_KEY`, and `S3_ARTIFACT_PRESIGN_SESSION_TOKEN` environment variables) on `upload` and `merge`. When omitted, signing falls back to the upload credentials with no behavior change.
+
+Using a dedicated signing key gives two operational benefits:
+
+- **Decoupled URL lifetime**: Generate presigned links that outlive the CI job's OIDC session (up to S3's 7-day maximum).
+- **Independent revocation and rotation**: Disable or rotate the presigning key to immediately invalidate previously issued download links without interrupting CI uploads or downloads.
+
+Restrict the dedicated signing principal's IAM policy to `s3:GetObject` only:
+
+```json
+{
+  "Version": "2012-10-17",
+  "Statement": [
+    {
+      "Sid": "PresignArtifactDownloadsOnly",
+      "Effect": "Allow",
+      "Action": ["s3:GetObject"],
+      "Resource": "arn:aws:s3:::my-org-ci-artifacts/github-actions/my-org/my-repo/*"
+    }
+  ]
+}
+```
+
+> [!WARNING]
+> **Do not store `presign-access-key-id` as a GitHub Secret.** GitHub Actions automatically masks every secret value as `***` in logs and step outputs. Because AWS Signature Version 4 embeds the access key ID in the `X-Amz-Credential` query parameter, storing the key ID as a secret corrupts the emitted `artifact-url` (`X-Amz-Credential=***%2F...`). Store `presign-access-key-id` as a repository or environment variable (`vars.*`), and store only `presign-secret-access-key` (and `presign-session-token`, if used) as GitHub Secrets (`secrets.*`). The action automatically masks `presign-secret-access-key` and `presign-session-token` via `core.setSecret` and intentionally does not mask `presign-access-key-id`.
+
+```yaml
+- id: up
+  uses: toyamagu-2021/github-s3-artifact/upload@v0
+  with:
+    name: build-dist
+    path: dist/**
+    artifact-url-format: presigned
+    presign-expires-seconds: 86400
+    presign-access-key-id: ${{ vars.S3_PRESIGN_ACCESS_KEY_ID }}
+    presign-secret-access-key: ${{ secrets.S3_PRESIGN_SECRET_ACCESS_KEY }}
 ```
 
 ## S3-Compatible Provider Examples
@@ -231,6 +273,9 @@ When `retention-days` is set (for example `retention-days: 7`), both blob and ma
 | `session-token` | *(AWS env / OIDC)* | Explicit AWS session token (masked in logs) |
 | `artifact-url-format` | `$S3_ARTIFACT_URL_FORMAT` (`'s3'`) | `s3` emits `s3://<bucket>/<blobKey>`; `presigned` emits a signed `GetObject` URL |
 | `presign-expires-seconds` | `$S3_ARTIFACT_PRESIGN_EXPIRES_SECONDS` (`'3600'`) | Lifetime of a presigned `artifact-url` in seconds (`1`–`604800`) |
+| `presign-access-key-id` | `$S3_ARTIFACT_PRESIGN_ACCESS_KEY_ID` | Optional AWS access key ID used only to sign presigned URLs (store as a variable, not a GitHub Secret) |
+| `presign-secret-access-key` | `$S3_ARTIFACT_PRESIGN_SECRET_ACCESS_KEY` | Optional AWS secret access key used only to sign presigned URLs (masked in logs) |
+| `presign-session-token` | `$S3_ARTIFACT_PRESIGN_SESSION_TOKEN` | Optional AWS session token used only to sign presigned URLs (masked in logs) |
 
 | Output | Description |
 |---|---|
@@ -269,7 +314,7 @@ When `retention-days` is set (for example `retention-days: 7`), both blob and ma
 | `compression-level` | `'6'` | Zlib level `0`–`9` |
 | `delete-merged` | `'false'` | Delete source manifests first and blobs best-effort after the merged artifact commits |
 | `include-hidden-files` | `'false'` | Include dotfiles and dot-directories in the merged archive |
-| `artifact-url-format`, `presign-expires-seconds` | *(same env fallbacks as `upload`)* | Presigned `artifact-url` controls |
+| `artifact-url-format`, `presign-expires-seconds`, `presign-access-key-id`, `presign-secret-access-key`, `presign-session-token` | *(same env fallbacks as `upload`)* | Presigned `artifact-url` and dedicated signing credential controls |
 | `bucket`, `key-prefix`, `region`, `endpoint`, `force-path-style`, `access-key-id`, `secret-access-key`, `session-token` | *(same env fallbacks as `upload`)* | S3 connection overrides |
 
 | Output | Description |

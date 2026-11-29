@@ -141,7 +141,10 @@ export function parseMergeInputs(
       forcePathStyle: getOptionalInput('force-path-style'),
       accessKeyId: getOptionalInput('access-key-id'),
       secretAccessKey: getOptionalInput('secret-access-key'),
-      sessionToken: getOptionalInput('session-token')
+      sessionToken: getOptionalInput('session-token'),
+      presignAccessKeyId: getOptionalInput('presign-access-key-id'),
+      presignSecretAccessKey: getOptionalInput('presign-secret-access-key'),
+      presignSessionToken: getOptionalInput('presign-session-token')
     },
     env,
     secret => core.setSecret(secret)
