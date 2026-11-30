@@ -37527,7 +37527,7 @@ var require_dist_cjs16 = __commonJS({
     ];
     var CreateSessionCommand = class extends command5(_ep4, _mw05, "CreateSession", CreateSession$) {
     };
-    var version = "3.1176.0";
+    var version = "3.1177.0";
     var packageInfo = {
       version
     };
