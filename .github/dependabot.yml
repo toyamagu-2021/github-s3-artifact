@@ -24,3 +24,7 @@ updates:
     groups:
       minor-npm-dependencies:
         update-types: [minor, patch]
+    ignore:
+      # @types/node tracks the node24 action runtime
+      - dependency-name: "@types/node"
+        update-types: ["version-update:semver-major"]
