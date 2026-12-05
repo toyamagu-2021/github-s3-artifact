@@ -22,10 +22,10 @@ Preconditions:
 - **Upload the first file.** The helper writes `dup/payload.txt` as `first` plus a newline and uploads `name: dup-check`. Exit code is `0`. Record `artifact-id`, `artifact-digest`, the blob key, the blob ETag, and the blob size.
 - **Change the workspace file.** Rewrite `dup/payload.txt` to `second` plus a newline.
 - **Upload again.** Run `node .cursor/skills/verify-github-s3-artifact/scripts/verify.mjs drive reject-duplicate`. The second bundle invocation sets `INPUT_OVERWRITE=false`. Exit code is `1`. Stdout contains `already exists`.
-- **Read the stored object.** The blob ETag and size match the first upload. The manifest digest is unchanged. The zip entry `payload.txt` is still `first` plus a newline.
+- **Read the stored object.** The blob ETag, blob size, manifest ETag, and manifest digest match the first upload. The zip entry `payload.txt` is still `first` plus a newline.
 
 ## Gotchas
 
 - `overwrite: true` is a different feature and is not this recipe.
-- A higher `GITHUB_RUN_ATTEMPT` may replace the manifest even when overwrite is false. This recipe keeps `GITHUB_RUN_ATTEMPT=1`.
-- Judge preservation from the object head and the zip entry, not from the second exit code alone.
+- An expired manifest (`expiresAt <= now`) or a higher `GITHUB_RUN_ATTEMPT` may replace the manifest even when `overwrite` is false. This recipe keeps `GITHUB_RUN_ATTEMPT=1` with no retention expiry.
+- Judge preservation from the object heads and the zip entry, not from the second exit code alone.
