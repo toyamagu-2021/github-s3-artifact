@@ -9,7 +9,7 @@ Upload an archived artifact stores the selected file in a zip, writes the blob b
 
 ## How to get to it (user POV)
 
-- In a job that already has S3 credentials and `S3_ARTIFACT_*` variables, add `uses: toyamagu-2021/github-s3-artifact/upload@v0` with `name: build-dist` and `path: dist-fixture/app.txt`.
+- In a job that already has S3 credentials and `S3_ARTIFACT_*` variables, add `uses: toyamagu-2021/github-s3-artifact/upload@v0` (or root `uses: toyamagu-2021/github-s3-artifact@v0` with `action: upload`) with `name: build-dist` and `path: dist-fixture/app.txt`.
 - From this checkout, run the same step with `uses: ./upload`. That entry runs `dist/upload/index.js`.
 
 ## Driving it with verify-github-s3-artifact
@@ -31,3 +31,4 @@ Preconditions:
 - Dotfiles are excluded unless the workflow sets `include-hidden-files: true`.
 - Run this drive once per launch. A second upload of `build-dist` on the same run attempt fails when overwrite is false.
 - The digest is the sha256 of the zip bytes, not the sha256 of `app.txt`.
+- `summary` defaults to `auto` and writes an `S3 Artifact` table when `GITHUB_STEP_SUMMARY` is set. The helper leaves `GITHUB_STEP_SUMMARY` unset, so Job Summary output is not exercised by this drive.

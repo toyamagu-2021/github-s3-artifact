@@ -1,15 +1,15 @@
 ---
 name: verify-github-s3-artifact
 description: >-
-  Drive the github-s3-artifact upload and download actions against a local
-  MinIO server the way a workflow does. Run the built dist bundles, then
-  check S3 objects and action outputs. Use when proving an upload, a
-  download, or the stored artifact.
+  Drive the github-s3-artifact upload, download, and merge actions against a
+  local MinIO server the way a workflow does. Run the built dist bundles, then
+  check S3 objects and action outputs. Use when proving an upload, a download,
+  a merge, or the stored artifact.
 ---
 
 # Verify github-s3-artifact
 
-Use this skill to prove the upload and download actions from a checkout of `toyamagu-2021/github-s3-artifact`. A workflow step `uses: toyamagu-2021/github-s3-artifact/upload@v0` runs `dist/upload/index.js`. `uses: toyamagu-2021/github-s3-artifact/download@v0` runs `dist/download/index.js`. `uses: toyamagu-2021/github-s3-artifact/merge@v0` runs `dist/merge/index.js`. This skill starts MinIO, runs those bundles with the same `INPUT_*` and `GITHUB_*` variables the runner sets, and reads the stored objects.
+Use this skill to prove the upload, download, and merge actions from a checkout of `toyamagu-2021/github-s3-artifact`. A workflow step `uses: toyamagu-2021/github-s3-artifact/upload@v0` runs `dist/upload/index.js`. `uses: toyamagu-2021/github-s3-artifact/download@v0` runs `dist/download/index.js`. `uses: toyamagu-2021/github-s3-artifact/merge@v0` runs `dist/merge/index.js`. The root composite action `uses: toyamagu-2021/github-s3-artifact@v0` (`action.yml`, with `action: upload | download | merge`) delegates to those three sub-actions; this skill starts MinIO, runs the built bundles directly with the same `INPUT_*` and `GITHUB_*` variables the runner sets, and reads the stored objects.
 
 Two instances can run side by side. Each launch binds its own port, data directory, and `GITHUB_RUN_ID`. Pass `--state` to every later command for that instance. Do not drive a MinIO process this run did not start.
 
@@ -67,7 +67,7 @@ node .cursor/skills/verify-github-s3-artifact/scripts/verify.mjs drive upload-ar
 
 Replace `upload-archive` with the feature id. If launch left the current pointer on another live instance, pass `--state` with the `VERIFY_STATE` path from launch.
 
-The helper sets a fresh `GITHUB_OUTPUT` file per invocation. It runs the bundle with `cwd` and `GITHUB_WORKSPACE` set to the scratch workspace. Connection variables are `S3_ARTIFACT_BUCKET=verify-artifacts`, `S3_ARTIFACT_KEY_PREFIX=verify`, `S3_ARTIFACT_ENDPOINT` from the state file, `S3_ARTIFACT_REGION=us-east-1`, and `S3_ARTIFACT_FORCE_PATH_STYLE=true`.
+The helper sets a fresh `GITHUB_OUTPUT` file per invocation and leaves `GITHUB_STEP_SUMMARY` and `GITHUB_EVENT_PATH` unset (so the default `summary: auto` Job Summary write is skipped in these drives). It runs the bundle with `cwd` and `GITHUB_WORKSPACE` set to the scratch workspace. Connection variables are `S3_ARTIFACT_BUCKET=verify-artifacts`, `S3_ARTIFACT_KEY_PREFIX=verify`, `S3_ARTIFACT_ENDPOINT` from the state file, `S3_ARTIFACT_REGION=us-east-1`, and `S3_ARTIFACT_FORCE_PATH_STYLE=true`.
 
 Drive the real bundle. Do not import `src/upload/action.ts`, call `runUpload`, or point the action at a memory store.
 
@@ -91,7 +91,7 @@ Each drive writes a directory that cleanup does not delete:
 
 `presigned-url` writes `summary.md`, `command.txt`, `stdout.txt`, `stderr.txt`, `exit-code.txt`, `github-output.txt`, `objects.json`, and `blob.zip`. The summary records the exit code, `artifact-id`, `artifact-digest`, the URL scheme, and the downloaded sha256. It does not record the signed query string.
 
-`merge-artifacts` writes `summary.md`, `command.txt`, `stdout.txt`, `stderr.txt`, `exit-code.txt`, `github-output.txt`, `objects.json`, and `blob.zip`. `objects.json` has the merged blob head, the merged manifest head, `manifestBody`, and `deletedManifests`. The summary records the exit code, `artifact-id`, `artifact-digest`, `artifact-url`, blob key, ETag, and size.
+`merge-artifacts` writes `summary.md`, `command.txt`, `stdout.txt`, `stderr.txt`, `exit-code.txt`, `github-output.txt`, `objects.json`, and `blob.zip`. `objects.json` has the merged blob head, the merged manifest head, `manifestBody`, `deletedManifests`, and `deletedBlobs`. The summary records the exit code, `artifact-id`, `artifact-digest`, `artifact-url`, blob key, ETag, and size.
 
 Capture the action result and the stored object. An exit code by itself is not proof. A zip proof reads the stored object and checks the entry bytes. A download proof reads the extracted workspace file.
 

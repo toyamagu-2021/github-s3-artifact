@@ -29,3 +29,4 @@ Preconditions:
 - One named artifact extracts into `path`, not `path/<name>`.
 - A missing name fails the step. Do not treat an empty directory as success.
 - `repository` and `run-id` default from `GITHUB_REPOSITORY` and `GITHUB_RUN_ID` when the workflow does not pass them. The helper sets those variables. It does not evaluate `${{ github.repository }}` itself.
+- Named download also handles raw (`archive: false`) artifacts by writing `<rawFileName>` directly into `path`, and archive extraction restores Unix execute bits (`0o111`, respecting read bits and umask) on non-Windows platforms. Neither path is exercised by this drive.

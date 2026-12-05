@@ -8,7 +8,7 @@ This directory is the maintained source for the user-facing upload, download, an
 - `npm ci` and `npm run build` have been run from the repo root.
 - `node .cursor/skills/verify-github-s3-artifact/scripts/verify.mjs launch` has printed `VERIFY_STATE`.
 - `doctor` prints `doctor ok` for that state.
-- The published workflow references are `uses: toyamagu-2021/github-s3-artifact/upload@v0`, `uses: toyamagu-2021/github-s3-artifact/download@v0`, and `uses: toyamagu-2021/github-s3-artifact/merge@v0`. Local drives run the bundles those actions point at.
+- The published workflow references are `uses: toyamagu-2021/github-s3-artifact/upload@v0`, `uses: toyamagu-2021/github-s3-artifact/download@v0`, `uses: toyamagu-2021/github-s3-artifact/merge@v0`, and the root composite wrapper `uses: toyamagu-2021/github-s3-artifact@v0` (`action: upload | download | merge`). Local drives run the built bundles directly.
 - Drive only the instance this verification run started.
 
 ## Driving conventions
@@ -51,12 +51,17 @@ Each feature file has an H1, one paragraph, and these H2 sections in order.
 
 These user-facing paths are not recipes yet.
 
+- Root composite action wrapper (`action.yml` with `action: upload | download | merge` and unsupported-action validation)
+- GitHub Job Summary (`summary: auto | metadata | with-links | off`, `S3_ARTIFACT_SUMMARY`, `GITHUB_STEP_SUMMARY`, and `GITHUB_EVENT_PATH` visibility gating for presigned links in `src/shared/summary.ts`)
+- Dedicated presigning credentials (`presign-access-key-id`, `presign-secret-access-key`, `presign-session-token`, and `S3_ARTIFACT_PRESIGN_*` env fallbacks in `src/shared/s3-config.ts`) and `merge` with `artifact-url-format: presigned`
+- POSIX execute-bit preservation on archive creation and extraction (`src/core/archive-zip.ts`, `src/core/extract-zip.ts`)
+- ZIP64 archives (`>= 4 GiB` uncompressed or `>= 65535` entries in `src/core/archive-zip.ts` and `src/core/extract-zip.ts`)
 - `overwrite: true`
 - A later `GITHUB_RUN_ATTEMPT` that replaces one artifact and leaves another
 - `retention-days`, `expiresAt`, and the `s3-artifact-retention-days` tag
 - Hidden files, symlinks, and multi-path globs with `!` exclusions
 - `compression-level`
-- Download by `artifact-ids`, `pattern`, `merge-multiple`, or `skip-decompress`
+- Download by `artifact-ids`, `pattern`, `merge-multiple`, `skip-decompress`, or named download of a raw (`archive: false`) artifact
 - `digest-mismatch`
 - A zip-slip archive
 - Download from another `repository` or `run-id`

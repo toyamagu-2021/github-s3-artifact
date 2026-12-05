@@ -516,6 +516,8 @@ function envSummary(env) {
   for (const [key, value] of Object.entries(env)) {
     if (key === 'AWS_SECRET_ACCESS_KEY') {
       lines.push(`${key}=<minio root password from launch>`)
+    } else if (/(?:SECRET|TOKEN)/i.test(key)) {
+      lines.push(`${key}=<redacted>`)
     } else {
       lines.push(`${key}=${value}`)
     }
@@ -689,7 +691,9 @@ async function driveUploadRaw(state) {
   let objects
   try {
     assert(run.code === 0, `upload exit ${run.code}\n${combinedOutput(run)}`)
+    const id = run.outputs['artifact-id']
     const digest = run.outputs['artifact-digest']
+    assert(/^\d+$/.test(id ?? ''), `artifact-id is not a positive integer: ${id}`)
     assert(sha256(Buffer.from(RAW_BODY)) === digest, 'raw digest does not match the file bytes')
     const key = manifestKey(state, 'app.tar.gz')
     objects = await withClient(state, async (client, api) => {
@@ -699,9 +703,13 @@ async function driveUploadRaw(state) {
       const blob = await getObjectBuffer(client, api, state.bucket, manifest.blobKey)
       const manifestHead = await headObject(client, api, state.bucket, key)
       assert(manifest.name === 'app.tar.gz', `artifact name ${manifest.name}`)
+      assert(String(manifest.id) === id, `manifest id ${manifest.id} != output ${id}`)
+      assert(manifest.digest === `sha256:${digest}`, `manifest digest ${manifest.digest}`)
       assert(manifest.archived === false, 'raw upload was archived')
+      assert(manifest.size === blobHead.size, `manifest size ${manifest.size} != blob size ${blobHead.size}`)
       assert(manifest.rawFileName === 'app.tar.gz', `rawFileName ${manifest.rawFileName}`)
       assert(manifest.contentType === 'application/gzip', `content type ${manifest.contentType}`)
+      assert(blobHead.contentType === 'application/gzip', `blob content type ${blobHead.contentType}`)
       assert(blob.toString('utf8') === RAW_BODY, 'stored bytes differ from the file')
       assert(run.outputs['artifact-url'] === `s3://${state.bucket}/${manifest.blobKey}`, 'artifact-url mismatch')
       await assertAbsent(client, api, state.bucket, manifestKey(state, 'ignored-name'))
@@ -765,6 +773,7 @@ async function driveDownloadByName(state) {
     assert(run.code === 0, `download exit ${run.code}\n${combinedOutput(run)}`)
     const dest = path.resolve(state.workspace, 'out/build-dist')
     assert(run.outputs['download-path'] === dest, `download-path ${run.outputs['download-path']}`)
+    assert(combinedOutput(run).includes('Total of 1 artifact(s) downloaded'), 'missing download count line')
     assert(combinedOutput(run).includes('Download artifact has finished successfully'), 'missing download success line')
     const extracted = await fs.readFile(path.join(dest, 'app.txt'), 'utf8')
     assert(extracted === HELLO_BODY, `extracted body ${JSON.stringify(extracted)}`)
@@ -817,6 +826,7 @@ async function driveRejectDuplicate(state) {
     assert(second.code === 1, `second upload exit ${second.code}, expected 1`)
     assert(combinedOutput(second).includes('already exists'), 'duplicate error text missing')
     after = await withClient(state, async (client, api) => {
+      const manifestHead = await headObject(client, api, state.bucket, key)
       const manifestBytes = await getObjectBuffer(client, api, state.bucket, key)
       const manifest = JSON.parse(manifestBytes.toString('utf8'))
       const blobHead = await headObject(client, api, state.bucket, manifest.blobKey)
@@ -825,6 +835,7 @@ async function driveRejectDuplicate(state) {
       await fs.mkdir(dir, {recursive: true})
       await fs.writeFile(zipPath, blob)
       const zip = await readZipEntry(zipPath, 'payload.txt')
+      assert(manifestHead.etag === before.manifestEtag, `manifest ETag changed from ${before.manifestEtag} to ${manifestHead.etag}`)
       assert(blobHead.etag === before.blobHead.etag, `blob ETag changed from ${before.blobHead.etag} to ${blobHead.etag}`)
       assert(blobHead.size === before.blobHead.size, 'blob size changed')
       assert(manifest.digest === before.manifest.digest, 'manifest digest changed')
@@ -1091,6 +1102,16 @@ async function driveMergeArtifacts(state) {
     {name: 'side-right', path: 'merge-src/right.txt'},
     'merge-upload-right'
   )
+  const leftKey = manifestKey(state, 'side-left')
+  const rightKey = manifestKey(state, 'side-right')
+  let sourceBlobs = []
+  assert(left.code === 0, `left upload exit ${left.code}\n${combinedOutput(left)}`)
+  assert(right.code === 0, `right upload exit ${right.code}\n${combinedOutput(right)}`)
+  sourceBlobs = await withClient(state, async (client, api) => {
+    const leftManifest = JSON.parse((await getObjectBuffer(client, api, state.bucket, leftKey)).toString('utf8'))
+    const rightManifest = JSON.parse((await getObjectBuffer(client, api, state.bucket, rightKey)).toString('utf8'))
+    return [leftManifest.blobKey, rightManifest.blobKey]
+  })
   const run = await runAction(
     state,
     'merge',
@@ -1100,8 +1121,6 @@ async function driveMergeArtifacts(state) {
   let objects
   let summary
   try {
-    assert(left.code === 0, `left upload exit ${left.code}\n${combinedOutput(left)}`)
-    assert(right.code === 0, `right upload exit ${right.code}\n${combinedOutput(right)}`)
     assert(run.code === 0, `merge exit ${run.code}\n${combinedOutput(run)}`)
     assert(combinedOutput(run).includes('2 artifact(s) have been deleted'), 'merge did not delete both sources')
     const id = run.outputs['artifact-id']
@@ -1110,11 +1129,12 @@ async function driveMergeArtifacts(state) {
     assert(/^\d+$/.test(id ?? ''), `artifact-id is not a positive integer: ${id}`)
     assert(/^[0-9a-f]{64}$/.test(digest ?? ''), `artifact-digest is not 64 hex chars: ${digest}`)
     const mergedKey = manifestKey(state, 'merged-sides')
-    const leftKey = manifestKey(state, 'side-left')
-    const rightKey = manifestKey(state, 'side-right')
     objects = await withClient(state, async (client, api) => {
       await assertAbsent(client, api, state.bucket, leftKey)
       await assertAbsent(client, api, state.bucket, rightKey)
+      for (const blobKey of sourceBlobs) {
+        await assertAbsent(client, api, state.bucket, blobKey)
+      }
       const manifestHead = await headObject(client, api, state.bucket, mergedKey)
       const manifestBytes = await getObjectBuffer(client, api, state.bucket, mergedKey)
       const manifest = JSON.parse(manifestBytes.toString('utf8'))
@@ -1139,13 +1159,14 @@ async function driveMergeArtifacts(state) {
         manifestBody: manifest,
         blobSha256: blobSha,
         zipEntries: leftEntry.names,
-        deletedManifests: [leftKey, rightKey]
+        deletedManifests: [leftKey, rightKey],
+        deletedBlobs: sourceBlobs
       }
     })
     summary = [
       '# merge-artifacts',
       '',
-      'The merge action combined two uploads and deleted the source manifests.',
+      'The merge action combined two uploads and deleted the source manifests and blobs.',
       '',
       `- Exit code: ${run.code}`,
       `- artifact-id: ${run.outputs['artifact-id']}`,
@@ -1157,7 +1178,7 @@ async function driveMergeArtifacts(state) {
       `- Blob sha256: ${objects.blobSha256}`,
       `- Manifest key: ${objects.manifest.key}`,
       `- Zip entries: ${objects.zipEntries.join(', ')}`,
-      '- Source manifests side-left and side-right are absent.'
+      '- Source manifests and blobs for side-left and side-right are absent.'
     ].join('\n')
     await writeEvidence(dir, run, {objects, summary})
     console.log('drive ok merge-artifacts')
