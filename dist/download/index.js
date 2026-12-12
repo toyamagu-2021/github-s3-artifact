@@ -23419,7 +23419,10 @@ Set AWS_CONTAINER_CREDENTIALS_FULL_URI or AWS_CONTAINER_CREDENTIALS_RELATIVE_URI
       }
       const url = new URL(host);
       checkUrl(url, options2.logger);
-      const requestHandler = NodeHttpHandler.create({ connectionTimeout: options2.timeout ?? 1e3 });
+      const requestHandler = NodeHttpHandler.create({
+        connectionTimeout: options2.timeout ?? 1e3,
+        throwOnRequestTimeout: true
+      });
       const requestTimeout = options2.timeout ?? 1e3;
       const provider = retryWrapper(async () => {
         const request = createGetRequest(url);
@@ -31869,6 +31872,19 @@ var require_dist_cjs16 = __commonJS({
         Object.setPrototypeOf(this, _NoSuchAnnotation.prototype);
       }
     };
+    var NoSuchPart = class _NoSuchPart extends S3ServiceException {
+      static shapeId = "com.amazonaws.s3#NoSuchPart";
+      name = "NoSuchPart";
+      $fault = "client";
+      constructor(opts) {
+        super({
+          name: "NoSuchPart",
+          $fault: "client",
+          ...opts
+        });
+        Object.setPrototypeOf(this, _NoSuchPart.prototype);
+      }
+    };
     var NotFound = class _NotFound extends S3ServiceException {
       static shapeId = "com.amazonaws.s3#NotFound";
       name = "NotFound";
@@ -32253,6 +32269,8 @@ var require_dist_cjs16 = __commonJS({
     var _DRe = "DefaultRetention";
     var _DRel = "DeleteResult";
     var _DRes = "DestinationResult";
+    var _DSC = "DefaultStorageClass";
+    var _DSCC = "DefaultStorageClassConfiguration";
     var _Da = "Date";
     var _De = "Delete";
     var _Del = "Deleted";
@@ -32320,6 +32338,9 @@ var require_dist_cjs16 = __commonJS({
     var _GBC = "GetBucketCors";
     var _GBCO = "GetBucketCorsOutput";
     var _GBCR = "GetBucketCorsRequest";
+    var _GBDSC = "GetBucketDefaultStorageClass";
+    var _GBDSCO = "GetBucketDefaultStorageClassOutput";
+    var _GBDSCR = "GetBucketDefaultStorageClassRequest";
     var _GBE = "GetBucketEncryption";
     var _GBEO = "GetBucketEncryptionOutput";
     var _GBER = "GetBucketEncryptionRequest";
@@ -32406,9 +32427,12 @@ var require_dist_cjs16 = __commonJS({
     var _GOTR = "GetObjectTaggingRequest";
     var _GOTRe = "GetObjectTorrentRequest";
     var _GOTe = "GetObjectTorrent";
+    var _GP = "GetPart";
     var _GPAB = "GetPublicAccessBlock";
     var _GPABO = "GetPublicAccessBlockOutput";
     var _GPABR = "GetPublicAccessBlockRequest";
+    var _GPO = "GetPartOutput";
+    var _GPR = "GetPartRequest";
     var _GR = "GrantRead";
     var _GRACP = "GrantReadACP";
     var _GW = "GrantWrite";
@@ -32574,6 +32598,7 @@ var require_dist_cjs16 = __commonJS({
     var _MTEC = "MetadataTableEncryptionConfiguration";
     var _MU = "MultipartUpload";
     var _MUL = "MultipartUploadList";
+    var _MUS = "MultipartUploadStatus";
     var _MUa = "MaxUploads";
     var _Ma = "Marker";
     var _Me = "Metrics";
@@ -32594,6 +32619,7 @@ var require_dist_cjs16 = __commonJS({
     var _NSA = "NoSuchAnnotation";
     var _NSB = "NoSuchBucket";
     var _NSK = "NoSuchKey";
+    var _NSP = "NoSuchPart";
     var _NSU = "NoSuchUpload";
     var _NUIM = "NextUploadIdMarker";
     var _NVE = "NoncurrentVersionExpiration";
@@ -32655,6 +32681,8 @@ var require_dist_cjs16 = __commonJS({
     var _PBAu = "PutBucketAcl";
     var _PBC = "PutBucketCors";
     var _PBCR = "PutBucketCorsRequest";
+    var _PBDSC = "PutBucketDefaultStorageClass";
+    var _PBDSCR = "PutBucketDefaultStorageClassRequest";
     var _PBE = "PutBucketEncryption";
     var _PBER = "PutBucketEncryptionRequest";
     var _PBIC = "PutBucketInventoryConfiguration";
@@ -33066,6 +33094,7 @@ var require_dist_cjs16 = __commonJS({
     var _xamos = "x-amz-mp-object-size";
     var _xamp = "x-amz-max-parts";
     var _xampc = "x-amz-mp-parts-count";
+    var _xamus = "x-amz-multipart-upload-status";
     var _xaoa = "x-amz-object-attributes";
     var _xaoad = "x-amz-object-annotation-directive";
     var _xaoim = "x-amz-object-if-match";
@@ -33251,6 +33280,15 @@ var require_dist_cjs16 = __commonJS({
       []
     ];
     n0_registry5.registerError(NoSuchKey$, NoSuchKey);
+    var NoSuchPart$ = [
+      -3,
+      n05,
+      _NSP,
+      { [_e5]: _c5, [_hE5]: 404 },
+      [],
+      []
+    ];
+    n0_registry5.registerError(NoSuchPart$, NoSuchPart);
     var NoSuchUpload$ = [
       -3,
       n05,
@@ -33704,6 +33742,15 @@ var require_dist_cjs16 = __commonJS({
       [_Mo, _D, _Y, _DEH],
       [0, 1, 1, () => EventHoldDuration$]
     ];
+    var DefaultStorageClassConfiguration$ = [
+      3,
+      n05,
+      _DSCC,
+      { [_xN]: _DSCC },
+      [_DSC],
+      [0],
+      1
+    ];
     var Delete$ = [
       3,
       n05,
@@ -34129,6 +34176,23 @@ var require_dist_cjs16 = __commonJS({
       3,
       n05,
       _GBCR,
+      0,
+      [_B, _EBO],
+      [[0, 1], [0, { [_hH2]: _xaebo }]],
+      1
+    ];
+    var GetBucketDefaultStorageClassOutput$ = [
+      3,
+      n05,
+      _GBDSCO,
+      0,
+      [_DSCC],
+      [[() => DefaultStorageClassConfiguration$, 16]]
+    ];
+    var GetBucketDefaultStorageClassRequest$ = [
+      3,
+      n05,
+      _GBDSCR,
       0,
       [_B, _EBO],
       [[0, 1], [0, { [_hH2]: _xaebo }]],
@@ -34612,6 +34676,23 @@ var require_dist_cjs16 = __commonJS({
       [_B, _K2, _RP, _EBO],
       [[0, 1], [0, 1], [0, { [_hH2]: _xarp }], [0, { [_hH2]: _xaebo }]],
       2
+    ];
+    var GetPartOutput$ = [
+      3,
+      n05,
+      _GPO,
+      0,
+      [_Bo, _AR2, _CLo, _ET, _MUS, _CCRC, _CCRCC, _CCRCNVME, _CSHA, _CSHAh, _CSHAhe, _CMD, _CXXHASH, _CXXHASHh, _CXXHASHhe, _VI, _CR, _SSE, _SSEKMSKI, _BKE, _SC, _RC2],
+      [[() => StreamingBlob, 16], [0, { [_hH2]: _ar }], [1, { [_hH2]: _CL__ }], [0, { [_hH2]: _ET }], [0, { [_hH2]: _xamus }], [0, { [_hH2]: _xacc }], [0, { [_hH2]: _xacc_ }], [0, { [_hH2]: _xacc__ }], [0, { [_hH2]: _xacs }], [0, { [_hH2]: _xacs_ }], [0, { [_hH2]: _xacs__ }], [0, { [_hH2]: _xacm }], [0, { [_hH2]: _xacx }], [0, { [_hH2]: _xacx_ }], [0, { [_hH2]: _xacx__ }], [0, { [_hH2]: _xavi }], [0, { [_hH2]: _CR_ }], [0, { [_hH2]: _xasse }], [() => SSEKMSKeyId, { [_hH2]: _xasseakki }], [2, { [_hH2]: _xassebke }], [0, { [_hH2]: _xasc }], [0, { [_hH2]: _xarc }]]
+    ];
+    var GetPartRequest$ = [
+      3,
+      n05,
+      _GPR,
+      0,
+      [_B, _K2, _UI, _PN, _Ra, _RP, _EBO, _CMh],
+      [[0, 1], [0, 1], [0, { [_hQ2]: _uI }], [1, { [_hQ2]: _pN }], [0, { [_hH2]: _Ra }], [0, { [_hH2]: _xarp }], [0, { [_hH2]: _xaebo }], [0, { [_hH2]: _xacm_ }]],
+      4
     ];
     var GetPublicAccessBlockOutput$ = [
       3,
@@ -35449,6 +35530,15 @@ var require_dist_cjs16 = __commonJS({
       0,
       [_B, _CORSC, _CMDo, _CA2, _EBO],
       [[0, 1], [() => CORSConfiguration$, { [_hP]: 1, [_xN]: _CORSC }], [0, { [_hH2]: _CM }], [0, { [_hH2]: _xasca }], [0, { [_hH2]: _xaebo }]],
+      2
+    ];
+    var PutBucketDefaultStorageClassRequest$ = [
+      3,
+      n05,
+      _PBDSCR,
+      0,
+      [_B, _DSCC, _CMDo, _CA2, _EBO],
+      [[0, 1], [() => DefaultStorageClassConfiguration$, { [_hP]: 1, [_xN]: _DSCC }], [0, { [_hH2]: _CM }], [0, { [_hH2]: _xasca }], [0, { [_hH2]: _xaebo }]],
       2
     ];
     var PutBucketEncryptionRequest$ = [
@@ -36893,6 +36983,14 @@ var require_dist_cjs16 = __commonJS({
       () => GetBucketCorsRequest$,
       () => GetBucketCorsOutput$
     ];
+    var GetBucketDefaultStorageClass$ = [
+      9,
+      n05,
+      _GBDSC,
+      { [_h4]: ["GET", "/?default-storage-class", 200] },
+      () => GetBucketDefaultStorageClassRequest$,
+      () => GetBucketDefaultStorageClassOutput$
+    ];
     var GetBucketEncryption$ = [
       9,
       n05,
@@ -37109,6 +37207,14 @@ var require_dist_cjs16 = __commonJS({
       () => GetObjectTorrentRequest$,
       () => GetObjectTorrentOutput$
     ];
+    var GetPart$ = [
+      9,
+      n05,
+      _GP,
+      { [_hC]: "-", [_h4]: ["GET", "/{Key+}?part", 200] },
+      () => GetPartRequest$,
+      () => GetPartOutput$
+    ];
     var GetPublicAccessBlock$ = [
       9,
       n05,
@@ -37267,6 +37373,14 @@ var require_dist_cjs16 = __commonJS({
       _PBC,
       { [_hC]: "-", [_h4]: ["PUT", "/?cors", 200] },
       () => PutBucketCorsRequest$,
+      () => __Unit
+    ];
+    var PutBucketDefaultStorageClass$ = [
+      9,
+      n05,
+      _PBDSC,
+      { [_hC]: "-", [_h4]: ["PUT", "/?default-storage-class", 200] },
+      () => PutBucketDefaultStorageClassRequest$,
       () => __Unit
     ];
     var PutBucketEncryption$ = [
@@ -37527,7 +37641,7 @@ var require_dist_cjs16 = __commonJS({
     ];
     var CreateSessionCommand = class extends command5(_ep4, _mw05, "CreateSession", CreateSession$) {
     };
-    var version = "3.1177.0";
+    var version = "3.1183.0";
     var packageInfo = {
       version
     };
@@ -37763,6 +37877,8 @@ var require_dist_cjs16 = __commonJS({
     };
     var GetBucketCorsCommand = class extends command5(_ep3, _mw05, "GetBucketCors", GetBucketCors$) {
     };
+    var GetBucketDefaultStorageClassCommand = class extends command5(_ep3, _mw05, "GetBucketDefaultStorageClass", GetBucketDefaultStorageClass$) {
+    };
     var GetBucketEncryptionCommand = class extends command5(_ep3, _mw05, "GetBucketEncryption", GetBucketEncryption$) {
     };
     var GetBucketIntelligentTieringConfigurationCommand = class extends command5(_ep3, _mw05, "GetBucketIntelligentTieringConfiguration", GetBucketIntelligentTieringConfiguration$) {
@@ -37817,6 +37933,8 @@ var require_dist_cjs16 = __commonJS({
     };
     var GetObjectTorrentCommand = class extends command5(_ep5, _mw4, "GetObjectTorrent", GetObjectTorrent$) {
     };
+    var GetPartCommand = class extends command5(_ep05, _mw6, "GetPart", GetPart$) {
+    };
     var GetPublicAccessBlockCommand = class extends command5(_ep3, _mw05, "GetPublicAccessBlock", GetPublicAccessBlock$) {
     };
     var HeadBucketCommand = class extends command5(_ep5, _mw05, "HeadBucket", HeadBucket$) {
@@ -37856,6 +37974,8 @@ var require_dist_cjs16 = __commonJS({
     var PutBucketAnalyticsConfigurationCommand = class extends command5(_ep3, _mw4, "PutBucketAnalyticsConfiguration", PutBucketAnalyticsConfiguration$) {
     };
     var PutBucketCorsCommand = class extends command5(_ep3, _mw3, "PutBucketCors", PutBucketCors$) {
+    };
+    var PutBucketDefaultStorageClassCommand = class extends command5(_ep3, _mw3, "PutBucketDefaultStorageClass", PutBucketDefaultStorageClass$) {
     };
     var PutBucketEncryptionCommand = class extends command5(_ep3, _mw3, "PutBucketEncryption", PutBucketEncryption$) {
     };
@@ -38050,6 +38170,7 @@ var require_dist_cjs16 = __commonJS({
       GetBucketAclCommand,
       GetBucketAnalyticsConfigurationCommand,
       GetBucketCorsCommand,
+      GetBucketDefaultStorageClassCommand,
       GetBucketEncryptionCommand,
       GetBucketIntelligentTieringConfigurationCommand,
       GetBucketInventoryConfigurationCommand,
@@ -38077,6 +38198,7 @@ var require_dist_cjs16 = __commonJS({
       GetObjectRetentionCommand,
       GetObjectTaggingCommand,
       GetObjectTorrentCommand,
+      GetPartCommand,
       GetPublicAccessBlockCommand,
       HeadBucketCommand,
       HeadObjectCommand,
@@ -38097,6 +38219,7 @@ var require_dist_cjs16 = __commonJS({
       PutBucketAclCommand,
       PutBucketAnalyticsConfigurationCommand,
       PutBucketCorsCommand,
+      PutBucketDefaultStorageClassCommand,
       PutBucketEncryptionCommand,
       PutBucketIntelligentTieringConfigurationCommand,
       PutBucketInventoryConfigurationCommand,
@@ -38340,6 +38463,10 @@ var require_dist_cjs16 = __commonJS({
     var StorageClassAnalysisSchemaVersion = {
       V_1: "V_1"
     };
+    var BucketDefaultStorageClass = {
+      INTELLIGENT_TIERING: "INTELLIGENT_TIERING",
+      STANDARD: "STANDARD"
+    };
     var EncryptionType = {
       NONE: "NONE",
       SSE_C: "SSE-C"
@@ -38421,6 +38548,10 @@ var require_dist_cjs16 = __commonJS({
       s3_LifecycleExpiration_Delete: "s3:LifecycleExpiration:Delete",
       s3_LifecycleExpiration_DeleteMarkerCreated: "s3:LifecycleExpiration:DeleteMarkerCreated",
       s3_LifecycleTransition: "s3:LifecycleTransition",
+      s3_MultipartUpload_: "s3:MultipartUpload:*",
+      s3_MultipartUpload_Aborted: "s3:MultipartUpload:Aborted",
+      s3_MultipartUpload_PartCopied: "s3:MultipartUpload:PartCopied",
+      s3_MultipartUpload_PartUploaded: "s3:MultipartUpload:PartUploaded",
       s3_ObjectAcl_Put: "s3:ObjectAcl:Put",
       s3_ObjectAnnotation_: "s3:ObjectAnnotation:*",
       s3_ObjectAnnotation_Delete: "s3:ObjectAnnotation:Delete",
@@ -38524,6 +38655,10 @@ var require_dist_cjs16 = __commonJS({
       COMPLIANCE: "COMPLIANCE",
       GOVERNANCE: "GOVERNANCE"
     };
+    var MultipartUploadStatus = {
+      COMPLETED: "COMPLETED",
+      IN_PROGRESS: "IN_PROGRESS"
+    };
     var ArchiveStatus = {
       ARCHIVE_ACCESS: "ARCHIVE_ACCESS",
       DEEP_ARCHIVE_ACCESS: "DEEP_ARCHIVE_ACCESS"
@@ -38624,6 +38759,7 @@ var require_dist_cjs16 = __commonJS({
     exports2.BucketAlreadyOwnedByYou = BucketAlreadyOwnedByYou;
     exports2.BucketAlreadyOwnedByYou$ = BucketAlreadyOwnedByYou$;
     exports2.BucketCannedACL = BucketCannedACL;
+    exports2.BucketDefaultStorageClass = BucketDefaultStorageClass;
     exports2.BucketInfo$ = BucketInfo$;
     exports2.BucketLifecycleConfiguration$ = BucketLifecycleConfiguration$;
     exports2.BucketLocationConstraint = BucketLocationConstraint;
@@ -38677,6 +38813,7 @@ var require_dist_cjs16 = __commonJS({
     exports2.CreateSessionRequest$ = CreateSessionRequest$;
     exports2.DataRedundancy = DataRedundancy;
     exports2.DefaultRetention$ = DefaultRetention$;
+    exports2.DefaultStorageClassConfiguration$ = DefaultStorageClassConfiguration$;
     exports2.Delete$ = Delete$;
     exports2.DeleteBucket$ = DeleteBucket$;
     exports2.DeleteBucketAnalyticsConfiguration$ = DeleteBucketAnalyticsConfiguration$;
@@ -38788,6 +38925,10 @@ var require_dist_cjs16 = __commonJS({
     exports2.GetBucketCorsCommand = GetBucketCorsCommand;
     exports2.GetBucketCorsOutput$ = GetBucketCorsOutput$;
     exports2.GetBucketCorsRequest$ = GetBucketCorsRequest$;
+    exports2.GetBucketDefaultStorageClass$ = GetBucketDefaultStorageClass$;
+    exports2.GetBucketDefaultStorageClassCommand = GetBucketDefaultStorageClassCommand;
+    exports2.GetBucketDefaultStorageClassOutput$ = GetBucketDefaultStorageClassOutput$;
+    exports2.GetBucketDefaultStorageClassRequest$ = GetBucketDefaultStorageClassRequest$;
     exports2.GetBucketEncryption$ = GetBucketEncryption$;
     exports2.GetBucketEncryptionCommand = GetBucketEncryptionCommand;
     exports2.GetBucketEncryptionOutput$ = GetBucketEncryptionOutput$;
@@ -38898,6 +39039,10 @@ var require_dist_cjs16 = __commonJS({
     exports2.GetObjectTorrentCommand = GetObjectTorrentCommand;
     exports2.GetObjectTorrentOutput$ = GetObjectTorrentOutput$;
     exports2.GetObjectTorrentRequest$ = GetObjectTorrentRequest$;
+    exports2.GetPart$ = GetPart$;
+    exports2.GetPartCommand = GetPartCommand;
+    exports2.GetPartOutput$ = GetPartOutput$;
+    exports2.GetPartRequest$ = GetPartRequest$;
     exports2.GetPublicAccessBlock$ = GetPublicAccessBlock$;
     exports2.GetPublicAccessBlockCommand = GetPublicAccessBlockCommand;
     exports2.GetPublicAccessBlockOutput$ = GetPublicAccessBlockOutput$;
@@ -39024,12 +39169,15 @@ var require_dist_cjs16 = __commonJS({
     exports2.MetricsFilter$ = MetricsFilter$;
     exports2.MetricsStatus = MetricsStatus;
     exports2.MultipartUpload$ = MultipartUpload$;
+    exports2.MultipartUploadStatus = MultipartUploadStatus;
     exports2.NoSuchAnnotation = NoSuchAnnotation;
     exports2.NoSuchAnnotation$ = NoSuchAnnotation$;
     exports2.NoSuchBucket = NoSuchBucket;
     exports2.NoSuchBucket$ = NoSuchBucket$;
     exports2.NoSuchKey = NoSuchKey;
     exports2.NoSuchKey$ = NoSuchKey$;
+    exports2.NoSuchPart = NoSuchPart;
+    exports2.NoSuchPart$ = NoSuchPart$;
     exports2.NoSuchUpload = NoSuchUpload;
     exports2.NoSuchUpload$ = NoSuchUpload$;
     exports2.NoncurrentVersionExpiration$ = NoncurrentVersionExpiration$;
@@ -39093,6 +39241,9 @@ var require_dist_cjs16 = __commonJS({
     exports2.PutBucketCors$ = PutBucketCors$;
     exports2.PutBucketCorsCommand = PutBucketCorsCommand;
     exports2.PutBucketCorsRequest$ = PutBucketCorsRequest$;
+    exports2.PutBucketDefaultStorageClass$ = PutBucketDefaultStorageClass$;
+    exports2.PutBucketDefaultStorageClassCommand = PutBucketDefaultStorageClassCommand;
+    exports2.PutBucketDefaultStorageClassRequest$ = PutBucketDefaultStorageClassRequest$;
     exports2.PutBucketEncryption$ = PutBucketEncryption$;
     exports2.PutBucketEncryptionCommand = PutBucketEncryptionCommand;
     exports2.PutBucketEncryptionRequest$ = PutBucketEncryptionRequest$;
@@ -44226,13 +44377,15 @@ var optionsKey = (o3) => {
   return wpe ? n3 + 12 : n3;
 };
 var copyOptions = (o3) => {
-  const copy = {};
+  const copy = /* @__PURE__ */ Object.create(null);
   for (const k5 in o3)
     copy[k5] = o3[k5];
   return copy;
 };
+var noOptions = {};
 var cachedMinimatch = (pattern, options2) => {
-  const key = options2 ? optionsKey(options2) : 0;
+  options2 ||= noOptions;
+  const key = optionsKey(options2);
   let mm = cache5.get(key)?.get(pattern);
   if (mm)
     return mm;
