@@ -640,7 +640,9 @@ function parseQueryString(querystring) {
   querystring = querystring.replace(/^\?/, "");
   if (querystring) {
     for (const pair2 of querystring.split("&")) {
-      let [key, value = null] = pair2.split("=");
+      const separatorIndex = pair2.indexOf("=");
+      let key = separatorIndex < 0 ? pair2 : pair2.slice(0, separatorIndex);
+      let value = separatorIndex < 0 ? null : pair2.slice(separatorIndex + 1);
       key = decodeURIComponent(key);
       if (value) {
         value = decodeURIComponent(value);
@@ -5627,18 +5629,18 @@ var init_parseURL = __esm({
 });
 
 // node_modules/@smithy/core/dist-es/submodules/endpoints/util-endpoints/lib/split.js
-function split(value, delimiter, limit) {
-  if (limit === 1) {
+function split(value, delimiter, limit2) {
+  if (limit2 === 1) {
     return [value];
   }
   if (value === "") {
     return [""];
   }
   const parts = value.split(delimiter);
-  if (limit === 0) {
+  if (limit2 === 0) {
     return parts;
   }
-  return parts.slice(0, limit - 1).concat(parts.slice(1).join(delimiter));
+  return parts.slice(0, limit2 - 1).concat(parts.slice(1).join(delimiter));
 }
 var init_split = __esm({
   "node_modules/@smithy/core/dist-es/submodules/endpoints/util-endpoints/lib/split.js"() {
@@ -6431,8 +6433,8 @@ function toBase642(_input) {
   for (let i5 = 0; i5 < input.length; i5 += 3) {
     let bits = 0;
     let bitLength = 0;
-    for (let j5 = i5, limit = Math.min(i5 + 3, input.length); j5 < limit; j5++) {
-      bits |= input[j5] << (limit - j5 - 1) * bitsPerByte;
+    for (let j5 = i5, limit2 = Math.min(i5 + 3, input.length); j5 < limit2; j5++) {
+      bits |= input[j5] << (limit2 - j5 - 1) * bitsPerByte;
       bitLength += bitsPerByte;
     }
     const bitClusterCount = Math.ceil(bitLength / bitsPerLetter);
@@ -6720,35 +6722,54 @@ var init_createBufferedReadable = __esm({
 });
 
 // node_modules/@smithy/core/dist-es/submodules/serde/util-stream/getAwsChunkedEncodingStream.browser.js
-var getAwsChunkedEncodingStream;
+var toBytes, getAwsChunkedEncodingStream;
 var init_getAwsChunkedEncodingStream_browser = __esm({
   "node_modules/@smithy/core/dist-es/submodules/serde/util-stream/getAwsChunkedEncodingStream.browser.js"() {
+    toBytes = (chunk, encoder2) => {
+      if (chunk instanceof Uint8Array) {
+        return chunk;
+      }
+      if (typeof chunk === "string") {
+        return encoder2.encode(chunk);
+      }
+      throw new TypeError(`aws-chunked encoding: unsupported stream chunk type ${chunk?.constructor?.name ?? typeof chunk}`);
+    };
     getAwsChunkedEncodingStream = (readableStream, options2) => {
       const { base64Encoder, bodyLengthChecker, checksumAlgorithmFn, checksumLocationName, streamHasher } = options2;
       const checksumRequired = base64Encoder !== void 0 && bodyLengthChecker !== void 0 && checksumAlgorithmFn !== void 0 && checksumLocationName !== void 0 && streamHasher !== void 0;
-      const digest4 = checksumRequired ? streamHasher(checksumAlgorithmFn, readableStream) : void 0;
-      Promise.resolve(digest4).catch(() => {
-      });
+      const hash = checksumRequired ? new checksumAlgorithmFn() : void 0;
+      const encoder2 = new TextEncoder();
       const reader = readableStream.getReader();
       return new ReadableStream({
         async pull(controller) {
-          const { value, done } = await reader.read();
-          if (done) {
-            controller.enqueue(`0\r
-`);
-            if (checksumRequired) {
-              const checksum = base64Encoder(await digest4);
-              controller.enqueue(`${checksumLocationName}:${checksum}\r
-`);
-              controller.enqueue(`\r
-`);
+          while (true) {
+            const { value, done } = await reader.read();
+            if (done) {
+              controller.enqueue(encoder2.encode(`0\r
+`));
+              if (checksumRequired) {
+                const checksum = base64Encoder(await hash.digest());
+                controller.enqueue(encoder2.encode(`${checksumLocationName}:${checksum}\r
+\r
+`));
+              }
+              controller.close();
+              return;
             }
-            controller.close();
-          } else {
-            controller.enqueue(`${(bodyLengthChecker(value) || 0).toString(16)}\r
-${value}\r
-`);
+            const bytes = toBytes(value, encoder2);
+            if (bytes.byteLength === 0) {
+              continue;
+            }
+            hash?.update(bytes);
+            controller.enqueue(encoder2.encode(`${bytes.byteLength.toString(16)}\r
+`));
+            controller.enqueue(bytes);
+            controller.enqueue(encoder2.encode("\r\n"));
+            return;
           }
+        },
+        async cancel(reason) {
+          await reader.cancel(reason);
         }
       });
     };
@@ -8259,7 +8280,10 @@ var init_Int64 = __esm({
         }
       }
       static fromNumber(number) {
-        if (number > 9223372036854776e3 || number < -9223372036854776e3) {
+        if (!Number.isFinite(number)) {
+          throw new Error(`${number} must be finite to represent as an Int64`);
+        }
+        if (number >= 2 ** 63 || number < -(2 ** 63)) {
           throw new Error(`${number} is too large (or, if negative, too small) to represent as an Int64`);
         }
         const bytes = new Uint8Array(8);
@@ -11099,8 +11123,8 @@ var init_JsonBytesStringAdapter = __esm({
       search(regexp) {
         return this.s().search(regexp);
       }
-      split(separator, limit) {
-        return this.s().split(separator, limit);
+      split(separator, limit2) {
+        return this.s().split(separator, limit2);
       }
       substring(start, end) {
         return this.s().substring(start, end);
@@ -13541,13 +13565,14 @@ var init_constants5 = __esm({
 function isNodeJsHttp2TransientError(error3) {
   return error3.code === "ERR_HTTP2_STREAM_ERROR" && error3.message.includes("NGHTTP2_REFUSED_STREAM");
 }
-var isRetryableByTrait, isClockSkewError, isClockSkewCorrectedError, isBrowserNetworkError, isThrottlingError, isTransientError, isServerError;
+var isRetryableByTrait, isClockSkewError, isClockSkewCorrectedError, isCredentialsInvalidatedError, isBrowserNetworkError, isThrottlingError, isTransientError, isServerError;
 var init_service_error_classification = __esm({
   "node_modules/@smithy/core/dist-es/submodules/retry/service-error-classification/service-error-classification.js"() {
     init_constants5();
     isRetryableByTrait = (error3) => error3?.$retryable !== void 0;
     isClockSkewError = (error3) => CLOCK_SKEW_ERROR_CODES.includes(error3.name);
     isClockSkewCorrectedError = (error3) => error3.$metadata?.clockSkewCorrected;
+    isCredentialsInvalidatedError = (error3) => error3.$metadata?.credentialsInvalidated;
     isBrowserNetworkError = (error3) => {
       const errorMessages = /* @__PURE__ */ new Set([
         "Failed to fetch",
@@ -13563,7 +13588,7 @@ var init_service_error_classification = __esm({
       return errorMessages.has(error3.message);
     };
     isThrottlingError = (error3) => error3.$metadata?.httpStatusCode === 429 || THROTTLING_ERROR_CODES.includes(error3.name) || error3.$retryable?.throttling == true;
-    isTransientError = (error3, depth = 0) => error3?.name !== "AbortError" && (isRetryableByTrait(error3) || isClockSkewCorrectedError(error3) || error3.name === "InvalidSignatureException" && error3.message?.includes("Signature expired") || TRANSIENT_ERROR_CODES.includes(error3.name) || NODEJS_TIMEOUT_ERROR_CODES.includes(error3?.code || "") || NODEJS_NETWORK_ERROR_CODES.includes(error3?.code || "") || TRANSIENT_ERROR_STATUS_CODES.includes(error3.$metadata?.httpStatusCode || 0) || isBrowserNetworkError(error3) || isNodeJsHttp2TransientError(error3) || error3.cause !== void 0 && depth <= 10 && isTransientError(error3.cause, depth + 1));
+    isTransientError = (error3, depth = 0) => error3?.name !== "AbortError" && (isRetryableByTrait(error3) || isClockSkewCorrectedError(error3) || isCredentialsInvalidatedError(error3) || error3.name === "InvalidSignatureException" && error3.message?.includes("Signature expired") || TRANSIENT_ERROR_CODES.includes(error3.name) || NODEJS_TIMEOUT_ERROR_CODES.includes(error3?.code || "") || NODEJS_NETWORK_ERROR_CODES.includes(error3?.code || "") || TRANSIENT_ERROR_STATUS_CODES.includes(error3.$metadata?.httpStatusCode || 0) || isBrowserNetworkError(error3) || isNodeJsHttp2TransientError(error3) || error3.cause !== void 0 && depth <= 10 && isTransientError(error3.cause, depth + 1));
     isServerError = (error3) => {
       if (error3.$metadata?.httpStatusCode !== void 0) {
         const statusCode = error3.$metadata.httpStatusCode;
@@ -14522,6 +14547,7 @@ __export(retry_exports, {
   isBrowserNetworkError: () => isBrowserNetworkError,
   isClockSkewCorrectedError: () => isClockSkewCorrectedError,
   isClockSkewError: () => isClockSkewError,
+  isCredentialsInvalidatedError: () => isCredentialsInvalidatedError,
   isNodeJsHttp2TransientError: () => isNodeJsHttp2TransientError,
   isRetryableByTrait: () => isRetryableByTrait,
   isServerError: () => isServerError,
@@ -18326,7 +18352,7 @@ var init_s3_expires_middleware = __esm({
 // node_modules/@smithy/signature-v4/dist-cjs/index.js
 var require_dist_cjs2 = __commonJS({
   "node_modules/@smithy/signature-v4/dist-cjs/index.js"(exports2) {
-    var { hasOwn: hasOwn3, fromUtf8: fromUtf83, fromHex: fromHex2, toHex: toHex2, toUint8Array: toUint8Array2, writeKey: writeKey3, isArrayBuffer: isArrayBuffer2 } = (init_serde(), __toCommonJS(serde_exports));
+    var { hasOwn: hasOwn3, fromUtf8: fromUtf83, fromHex: fromHex2, toHex: toHex2, writeKey: writeKey3, toUint8Array: toUint8Array2, isArrayBuffer: isArrayBuffer2 } = (init_serde(), __toCommonJS(serde_exports));
     var { normalizeProvider: normalizeProvider3 } = (init_client2(), __toCommonJS(client_exports));
     var { escapeUri: escapeUri2, HttpRequest: HttpRequest2 } = (init_protocols(), __toCommonJS(protocols_exports));
     var HeaderFormatter = class {
@@ -18512,6 +18538,9 @@ var require_dist_cjs2 = __commonJS({
         }
         const encodedKey = escapeUri2(key);
         keys.push(encodedKey);
+        if (encodedKey === "__proto__") {
+          writeKey3(serialized);
+        }
         const value = query[key];
         if (typeof value === "string") {
           serialized[encodedKey] = `${encodedKey}=${escapeUri2(value)}`;
@@ -22294,6 +22323,7 @@ For more information, please visit: ` + STATIC_STABILITY_DOC_URL);
     var PROFILE_AWS_EC2_METADATA_V1_DISABLED = "ec2_metadata_v1_disabled";
     var X_AWS_EC2_METADATA_TOKEN2 = "x-aws-ec2-metadata-token";
     var fromInstanceMetadata = (init = {}) => staticStabilityProvider(getInstanceMetadataProvider(init), { logger: init.logger });
+    var fromInstanceMetadataSource = (init = {}) => getInstanceMetadataProvider(init);
     var getInstanceMetadataProvider = (init = {}) => {
       let disableFetchToken = false;
       const { logger: logger2, profile } = init;
@@ -22323,12 +22353,15 @@ For more information, please visit: ` + STATIC_STABILITY_DOC_URL);
           })();
           if (init.ec2MetadataV1Disabled || configValue) {
             const causes = [];
-            if (init.ec2MetadataV1Disabled)
+            if (init.ec2MetadataV1Disabled) {
               causes.push("credential provider initialization (runtime option ec2MetadataV1Disabled)");
-            if (fallbackBlockedFromProfile)
+            }
+            if (fallbackBlockedFromProfile) {
               causes.push(`config file profile (${PROFILE_AWS_EC2_METADATA_V1_DISABLED})`);
-            if (fallbackBlockedFromProcessEnv)
+            }
+            if (fallbackBlockedFromProcessEnv) {
               causes.push(`process environment variable (${AWS_EC2_METADATA_V1_DISABLED})`);
+            }
             throw new InstanceMetadataV1FallbackError(`AWS EC2 Metadata v1 fallback has been blocked by AWS SDK configuration in the following: [${causes.join(", ")}].`);
           }
         }
@@ -22416,6 +22449,7 @@ For more information, please visit: ` + STATIC_STABILITY_DOC_URL);
     exports2.Endpoint = Endpoint;
     exports2.fromContainerMetadata = fromContainerMetadata;
     exports2.fromInstanceMetadata = fromInstanceMetadata;
+    exports2.fromInstanceMetadataSource = fromInstanceMetadataSource;
     exports2.getInstanceMetadataEndpoint = getInstanceMetadataEndpoint;
     exports2.httpRequest = httpRequest;
     exports2.providerConfigFromInit = providerConfigFromInit;
@@ -23540,7 +23574,7 @@ var init_package = __esm({
   "node_modules/@aws-sdk/nested-clients/package.json"() {
     package_default = {
       name: "@aws-sdk/nested-clients",
-      version: "3.998.5",
+      version: "3.998.7",
       description: "Nested clients for AWS SDK packages.",
       homepage: "https://github.com/aws/aws-sdk-js-v3/tree/main/packages/nested-clients",
       license: "Apache-2.0",
@@ -23640,13 +23674,13 @@ var init_package = __esm({
         "test:watch": "yarn g:vitest watch"
       },
       dependencies: {
-        "@aws-sdk/core": "^3.981.2",
-        "@aws-sdk/signature-v4-multi-region": "^3.996.52",
-        "@aws-sdk/types": "^3.975.1",
-        "@smithy/core": "^3.41.1",
+        "@aws-sdk/core": "^3.981.4",
+        "@aws-sdk/signature-v4-multi-region": "^3.996.53",
+        "@aws-sdk/types": "^3.975.2",
+        "@smithy/core": "^3.42.0",
         "@smithy/fetch-http-handler": "^5.8.1",
         "@smithy/node-http-handler": "^4.14.2",
-        "@smithy/types": "^4.20.0",
+        "@smithy/types": "^4.21.0",
         tslib: "^2.6.2"
       },
       devDependencies: {
@@ -37641,7 +37675,7 @@ var require_dist_cjs16 = __commonJS({
     ];
     var CreateSessionCommand = class extends command5(_ep4, _mw05, "CreateSession", CreateSession$) {
     };
-    var version = "3.1183.0";
+    var version = "3.1188.0";
     var packageInfo = {
       version
     };
@@ -44272,14 +44306,15 @@ var unescape = (s2, { windowsPathsNoEscape = false, magicalBraces = true } = {})
     return "!" + unescape(s2.slice(4), { windowsPathsNoEscape, magicalBraces });
   }
   if (magicalBraces) {
-    return windowsPathsNoEscape ? s2.replace(/\[([^/\\])\]/g, "$1") : s2.replace(/((?!\\).|^)\[([^/\\])\]/g, "$1$2").replace(/\\([^/])/g, "$1");
+    return windowsPathsNoEscape ? s2.replace(/\[([^/\\])\]/g, "$1") : s2.replace(/\\.|\[([^/\\])\]/g, (match2, value) => value ?? match2).replace(/\\([^/])/g, "$1");
   }
-  return windowsPathsNoEscape ? s2.replace(/\[([^/\\{}])\]/g, "$1") : s2.replace(/((?!\\).|^)\[([^/\\{}])\]/g, "$1$2").replace(/\\([^/{}])/g, "$1");
+  return windowsPathsNoEscape ? s2.replace(/\[([^/\\{}])\]/g, "$1") : s2.replace(/\\.|\[([^/\\{}])\]/g, (match2, value) => value ?? match2).replace(/\\([^/{}])/g, "$1");
 };
 
 // node_modules/minimatch/dist/esm/index.js
 var DEFAULT_BRACE_EXPAND_MAX = 1e5;
 var DEFAULT_GLOB_STAR_RECURSION_MAX = 200;
+var limit = (v) => Number.isFinite(v) ? v : void 0;
 var AWE_KEY = "allowWindowsEscape";
 var minimatch = (p3, pattern, options2) => {
   assertValidPattern(pattern);
@@ -44322,6 +44357,7 @@ var booleanWeights = new Map(Object.keys({
   preserveMultipleSlashes: 0,
   windowsNoMagicRoot: 0
 }).map((k5, i5) => [k5, 24 * 3 ** i5]));
+var jsonKey = (o3) => JSON.stringify(copyOptions(o3), (_, v) => typeof v === "string" ? "s" + v : typeof v === "number" && !Number.isFinite(v) ? "n" + v : v);
 var optionsKey = (o3) => {
   let n3 = 0;
   let wpe = false;
@@ -44348,7 +44384,7 @@ var optionsKey = (o3) => {
         else if (p3 === "linux")
           n3 += 9;
         else
-          return JSON.stringify(o3);
+          return jsonKey(o3);
         break;
       }
       case "optimizationLevel":
@@ -44356,19 +44392,20 @@ var optionsKey = (o3) => {
           break;
         n3 += v >= 2 ? 1 : v >= 1 ? 0 : 2;
         break;
+      // the same test as Minimatch: only a finite number is a limit
       case "braceExpandMax":
-        if (v !== void 0 && v !== DEFAULT_BRACE_EXPAND_MAX) {
-          return JSON.stringify(o3);
+        if ((limit(v) ?? DEFAULT_BRACE_EXPAND_MAX) !== DEFAULT_BRACE_EXPAND_MAX) {
+          return jsonKey(o3);
         }
         break;
       case "maxGlobstarRecursion":
-        if (v !== void 0 && v !== DEFAULT_GLOB_STAR_RECURSION_MAX) {
-          return JSON.stringify(o3);
+        if ((limit(v) ?? DEFAULT_GLOB_STAR_RECURSION_MAX) !== DEFAULT_GLOB_STAR_RECURSION_MAX) {
+          return jsonKey(o3);
         }
         break;
       case "normalize":
         if (v !== void 0)
-          return JSON.stringify(o3);
+          return jsonKey(o3);
         break;
       default:
         n3 += (booleanWeights.get(k5) ?? 0) * tri(v);
@@ -44457,7 +44494,7 @@ var braceExpand = (pattern, options2 = {}) => {
   if (options2.windowsPathsNoEscape || options2[AWE_KEY] === false) {
     p3 = p3.replace(/\[([{}])\]/g, "[\\$1]");
   }
-  return expand(p3, { max: options2.braceExpandMax });
+  return expand(p3, { max: limit(options2.braceExpandMax) });
 };
 minimatch.braceExpand = braceExpand;
 var RANGE_MIN = 100;
@@ -44670,7 +44707,7 @@ var Minimatch = class {
     assertValidPattern(pattern);
     options2 = options2 || {};
     this.options = options2;
-    this.maxGlobstarRecursion = options2.maxGlobstarRecursion ?? DEFAULT_GLOB_STAR_RECURSION_MAX;
+    this.maxGlobstarRecursion = limit(options2.maxGlobstarRecursion) ?? DEFAULT_GLOB_STAR_RECURSION_MAX;
     this.pattern = pattern;
     this.platform = options2.platform || defaultPlatform;
     this.isWindows = this.platform === "win32";
@@ -45206,7 +45243,7 @@ var Minimatch = class {
   // **/*/<rest> -> */**/<rest> <== not valid because ** doesn't follow
   // this WOULD be allowed if ** did follow symlinks, or * didn't
   firstPhasePreProcess(globParts) {
-    const { braceExpandMax = DEFAULT_BRACE_EXPAND_MAX } = this.options;
+    const braceExpandMax = limit(this.options.braceExpandMax) ?? DEFAULT_BRACE_EXPAND_MAX;
     let splitCells = 0;
     const maxSplitCells = 1e6;
     let didSomething = false;
@@ -45423,7 +45460,7 @@ var Minimatch = class {
       }
       return partial || sawSome;
     }
-    return !!this.#matchGlobStarBodySections(file, segments, file.length - fileTailMatch, fileIndex, 0, partial, 0, !!fileTailMatch, /* @__PURE__ */ new Set());
+    return !!this.#matchGlobStarBodySections(file, segments, file.length - fileTailMatch, fileIndex, 0, partial, 0, !!fileTailMatch, new Array(segments.length).fill(-1));
   }
   // Split the pattern into head, tail, and middle of ** delimited
   // parts. The tail has to be at the end, and the others just have to
@@ -45485,10 +45522,9 @@ var Minimatch = class {
     const [body, need] = bs;
     const after = partial ? fileLength : fileLength - need;
     while (fileIndex <= after) {
-      const key = bodyIndex * (file.length + 1) + fileIndex;
-      if (tried.has(key))
+      if (fileIndex <= tried[bodyIndex])
         return false;
-      tried.add(key);
+      tried[bodyIndex] = fileIndex;
       const m3 = this.#matchOne(file, body, partial, fileIndex, 0, fileIndex + body.length);
       if (m3 && globStarDepth < this.maxGlobstarRecursion) {
         const sub = this.#matchGlobStarBodySections(file, bodySegments, fileLength, fileIndex + body.length, bodyIndex + 1, partial, globStarDepth + 1, sawTail, tried);
